@@ -15,13 +15,26 @@ function removeBackgrounds(theme: PrismTheme) {
   };
 }
 
+// prism-react-renderer's "github" theme colors strings pink (#e3116c), which is hard to read
+// on the green added-line background. GitHub itself renders strings dark navy; use that.
+function fixGithubStrings(theme: PrismTheme): PrismTheme {
+  return {
+    ...theme,
+    styles: theme.styles.map((style) =>
+      style.types.includes('string')
+        ? { ...style, style: { ...style.style, color: '#0a3069' } }
+        : style,
+    ),
+  };
+}
+
 export function getSyntaxTheme(syntaxTheme: string) {
   let baseTheme;
 
   // Map theme IDs to prism-react-renderer built-in themes
   switch (syntaxTheme) {
     case 'github':
-      baseTheme = themes.github;
+      baseTheme = fixGithubStrings(themes.github);
       break;
     case 'vsLight':
       baseTheme = themes.vsLight;

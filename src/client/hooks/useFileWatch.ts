@@ -14,6 +14,7 @@ interface FileWatchHook {
 export function useFileWatch(
   onReload?: () => Promise<void>,
   onCommentsChanged?: () => Promise<void>,
+  enabled = true,
 ): FileWatchHook {
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -181,10 +182,11 @@ export function useFileWatch(
 
   // Initialize connection
   useEffect(() => {
+    if (!enabled) return;
     connectToWatch();
 
     return cleanup;
-  }, [connectToWatch]);
+  }, [connectToWatch, enabled]);
 
   // Cleanup on unmount
   useEffect(() => {

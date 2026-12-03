@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { resolve } from 'path';
 
-import { GitDiffParser } from './git-diff';
+import { GitDiffParser, MAX_RENDERED_DIFF_LINES } from './git-diff';
 
 const TEST_REPO_PATH = resolve('/test/repo');
 
@@ -841,6 +841,25 @@ describe('GitDiffParser', () => {
 
       expect(result.status).toBe('deleted');
       expect(result.isGenerated).toBe(false);
+    });
+  });
+
+  describe('large diffs', () => {
+    it('leaves out the lines of a file past the render limit but keeps its counts', () => {
+      const added = MAX_RENDERED_DIFF_LINES + 1;
+      const body = Array.from({ length: added }, (_, i) => `+line ${i}`).join('\n');
+      const diffContent = `diff --git a/dump.json b/dump.json
+new file mode 100644
+index 0000000..abc1234
+--- /dev/null
++++ b/dump.json
+@@ -0,0 +1,${added} @@
+${body}`;
+
+      const [file] = parser.parseStdinDiff(diffContent).files;
+
+      expect(file).toMatchObject({ path: 'dump.json', additions: added, isTooLarge: true });
+      expect(file?.chunks).toEqual([]);
     });
   });
 

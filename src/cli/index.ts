@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
 import { simpleGit, type SimpleGit } from 'simple-git';
 
 import pkg from '../../package.json' with { type: 'json' };
-import { startServer } from '../server/server.js';
+import { type AgentServerOptions, startServer } from '../server/server.js';
+import { LEAN_LEVELS, type AgentPermissionMode, type LeanLevel } from '../types/agent.js';
 import { type CommentImport, type DiffSelection } from '../types/diff.js';
 import { createDiffSelection } from '../utils/diffSelection.js';
 import { DiffMode } from '../types/watch.js';
@@ -20,6 +21,7 @@ import {
   readStdin,
 } from './utils.js';
 import { createCommentCommand } from './comment.js';
+import { createHubCommand } from './hub.js';
 import { getPrPatch, getPrCommentImports } from './github.js';
 import {
   BACKGROUND_CHILD_ENV,
@@ -90,6 +92,45 @@ interface CliOptions {
   background?: boolean;
   context?: number;
   mergeBase?: boolean;
+  claude?: boolean;
+  claudeModel?: string;
+  claudeResume?: string;
+  claudeFork?: string;
+  claudeMode?: AgentPermissionMode;
+}
+
+const CLAUDE_ENV = 'DIFIT_CLAUDE';
+// "auto": a cheap Haiku call reads a fresh chat's first message and picks sonnet for
+// routine work, opus for real problem solving. Resumed sessions keep their model.
+const DEFAULT_CLAUDE_MODEL = 'auto';
+const CLAUDE_MODES: readonly AgentPermissionMode[] = [
+  'default',
+  'auto',
+  'acceptEdits',
+  'plan',
+  'bypassPermissions',
+];
+
+function parseClaudeMode(value: string): AgentPermissionMode {
+  if (!CLAUDE_MODES.includes(value as AgentPermissionMode)) {
+    throw new InvalidArgumentError(`Expected one of: ${CLAUDE_MODES.join(', ')}`);
+  }
+  return value as AgentPermissionMode;
+}
+
+function resolveAgentOptions(options: CliOptions): AgentServerOptions | undefined {
+  if (!options.claude && process.env[CLAUDE_ENV] !== '1') {
+    return undefined;
+  }
+  return {
+    model: options.claudeModel ?? DEFAULT_CLAUDE_MODEL,
+    ...(options.claudeResume ? { resume: options.claudeResume } : {}),
+    ...(options.claudeFork ? { resume: options.claudeFork, fork: true } : {}),
+    ...(options.claudeMode ? { permissionMode: options.claudeMode } : {}),
+    ...(LEAN_LEVELS.includes(process.env.DIFIT_LEAN as LeanLevel)
+      ? { lean: process.env.DIFIT_LEAN as LeanLevel }
+      : {}),
+  };
 }
 
 const program = new Command();
@@ -100,6 +141,7 @@ program
   .version(pkg.version, '-v, --version', 'output the version number')
   .enablePositionalOptions()
   .addCommand(createCommentCommand())
+  .addCommand(createHubCommand())
   .argument(
     '[commit-ish]',
     'Git commit, tag, branch, HEAD~n reference, or "working"/"staged"/"."',
@@ -127,6 +169,22 @@ program
   .option(
     '--merge-base',
     'resolve the base revision with git merge-base before diffing (Git revision mode only)',
+  )
+  .option('--claude', `open a Claude Code chat next to the diff (also enabled by ${CLAUDE_ENV}=1)`)
+  .option(
+    '--claude-model <model>',
+    'model for the Claude chat; "auto" picks sonnet for routine first messages, ' +
+      `opus for real problem solving (default: ${DEFAULT_CLAUDE_MODEL})`,
+  )
+  .option('--claude-resume <session-id>', 'resume an existing Claude Code session in the chat')
+  .option(
+    '--claude-fork <session-id>',
+    'continue a copy of a Claude Code session (e.g. one still open in a terminal) in the chat',
+  )
+  .option(
+    '--claude-mode <mode>',
+    `initial permission mode for the Claude chat (${CLAUDE_MODES.join(', ')})`,
+    parseClaudeMode,
   )
   .action(async (commitish: string, compareWith: string | undefined, options: CliOptions) => {
     try {
@@ -234,6 +292,7 @@ program
           openBrowser: options.open,
           clearComments: options.clean,
           keepAlive: options.keepAlive,
+          agent: resolveAgentOptions(options),
           ...(commentImports.length > 0 ? { commentImports } : {}),
         });
 
@@ -297,6 +356,7 @@ program
         contextLines: options.context,
         diffMode: determineDiffMode(selection, compareWith),
         repoPath,
+        agent: resolveAgentOptions(options),
         ...(commentImports.length > 0 ? { commentImports } : {}),
       });
 

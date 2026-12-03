@@ -1,6 +1,6 @@
 type ThemePreference = 'light' | 'dark' | 'auto';
 
-export type ColorVisionMode = 'normal' | 'deuteranopia';
+export type ColorVisionMode = 'normal' | 'deuteranopia' | 'redTint';
 
 export type ResolvedTheme = 'light' | 'dark';
 
@@ -21,6 +21,8 @@ const DARK_THEME_VALUES = {
   '--color-github-accent': '#238636',
   '--color-github-danger': '#da3633',
   '--color-github-warning': '#d29922',
+  '--color-github-info': '#0ea5e9',
+  '--color-github-merged': '#c084fc',
   '--color-diff-addition-bg': '#0d4429',
   '--color-diff-addition-border': '#1b7c3d',
   '--color-diff-deletion-bg': '#67060c',
@@ -54,6 +56,8 @@ const LIGHT_THEME_VALUES = {
   '--color-github-accent': '#1f883d',
   '--color-github-danger': '#cf222e',
   '--color-github-warning': '#bf8700',
+  '--color-github-info': '#0284c7',
+  '--color-github-merged': '#8250df',
   '--color-diff-addition-bg': '#d1f4cd',
   '--color-diff-addition-border': '#1f883d',
   '--color-diff-deletion-bg': '#ffd8d3',
@@ -87,7 +91,7 @@ const isThemePreference = (value: unknown): value is ThemePreference =>
   value === 'light' || value === 'dark' || value === 'auto';
 
 const isColorVisionMode = (value: unknown): value is ColorVisionMode =>
-  value === 'normal' || value === 'deuteranopia';
+  value === 'normal' || value === 'deuteranopia' || value === 'redTint';
 
 const isResolvedTheme = (value: string | null): value is ResolvedTheme =>
   value === 'light' || value === 'dark';
@@ -204,9 +208,70 @@ const DEUTERANOPIA_LIGHT_OVERRIDES: Record<string, string> = {
   '--color-diff-deletion-border': '#bf8700',
 };
 
-const DEUTERANOPIA_OVERRIDES: Record<ResolvedTheme, Record<string, string>> = {
-  dark: DEUTERANOPIA_DARK_OVERRIDES,
-  light: DEUTERANOPIA_LIGHT_OVERRIDES,
+// Color overrides for a red screen tint (e.g. a macOS color filter against blue light).
+// The tint removes hue, so states differ by brightness: additions light, deletions dark,
+// and nothing relies on blue, which turns almost black. Muted earthy tones (moss, ochre,
+// terracotta) keep it calm without the filter too.
+// Dark, in warm brown-black rather than blue-black.
+const RED_TINT_DARK_OVERRIDES: Record<string, string> = {
+  '--color-github-bg-primary': '#1f1c17',
+  '--color-github-bg-secondary': '#26221c',
+  '--color-github-bg-tertiary': '#312c24',
+  '--color-github-border': '#453d31',
+  '--color-github-text-primary': '#ece4d2',
+  '--color-github-text-secondary': '#b3ab9c',
+  '--color-github-text-muted': '#948b7c',
+  '--color-github-accent': '#7d8a4e',
+  '--color-github-danger': '#9c4a2f',
+  '--color-github-warning': '#c9a04a',
+  '--color-github-info': '#e8d9b5',
+  '--color-github-merged': '#c9a9b8',
+  '--color-diff-addition-bg': '#353f26',
+  '--color-diff-addition-border': '#9aa86a',
+  '--color-diff-deletion-bg': '#2b1d18',
+  '--color-diff-deletion-border': '#7a3f2a',
+  '--color-diff-neutral-bg': '#312c24',
+  '--color-comment-bg': '#2c271f',
+  '--color-comment-border': '#5a4e3c',
+  '--color-comment-text': '#ece4d2',
+};
+
+// Light, but warm parchment rather than white.
+const RED_TINT_LIGHT_OVERRIDES: Record<string, string> = {
+  '--color-github-bg-primary': '#e8e1d1',
+  '--color-github-bg-secondary': '#ded5c3',
+  '--color-github-bg-tertiary': '#d3c9b5',
+  '--color-github-border': '#bdb09a',
+  '--color-github-text-primary': '#2e2920',
+  '--color-github-text-secondary': '#5a5244',
+  '--color-github-text-muted': '#7a7060',
+  '--color-github-accent': '#5f6f2f',
+  '--color-github-danger': '#8b4a2f',
+  '--color-github-warning': '#8a6820',
+  '--color-github-info': '#3d342a',
+  '--color-github-merged': '#7a5468',
+  '--color-diff-addition-bg': '#dde2c0',
+  '--color-diff-addition-border': '#7d8c4a',
+  '--color-diff-deletion-bg': '#cfb6a6',
+  '--color-diff-deletion-border': '#8b4a2f',
+  '--color-diff-neutral-bg': '#d8cfbc',
+  '--color-comment-bg': '#e6d9b8',
+  '--color-comment-border': '#b8964a',
+  '--color-comment-text': '#3d342a',
+  '--color-yellow-btn-bg': '#e3d3a8',
+  '--color-yellow-btn-border': '#b8964a',
+  '--color-yellow-btn-text': '#5c4512',
+  '--color-yellow-btn-hover-bg': '#dac795',
+  '--color-yellow-path-bg': '#e3d3a8',
+  '--color-yellow-path-text': '#5c4512',
+};
+
+const COLOR_VISION_OVERRIDES: Record<
+  Exclude<ColorVisionMode, 'normal'>,
+  Record<ResolvedTheme, Record<string, string>>
+> = {
+  deuteranopia: { dark: DEUTERANOPIA_DARK_OVERRIDES, light: DEUTERANOPIA_LIGHT_OVERRIDES },
+  redTint: { dark: RED_TINT_DARK_OVERRIDES, light: RED_TINT_LIGHT_OVERRIDES },
 };
 
 export function applyResolvedTheme(
@@ -223,8 +288,8 @@ export function applyResolvedTheme(
     root.style.setProperty(property, value);
   });
 
-  if (colorVision === 'deuteranopia') {
-    const overrides = DEUTERANOPIA_OVERRIDES[theme];
+  if (colorVision !== 'normal') {
+    const overrides = COLOR_VISION_OVERRIDES[colorVision][theme];
     Object.entries(overrides).forEach(([property, value]) => {
       root.style.setProperty(property, value);
     });

@@ -1,7 +1,17 @@
-import { Check, ChevronDown, ChevronRight, Copy, Edit2, MessageSquare, Trash2 } from 'lucide-react';
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Edit2,
+  MessageSquare,
+  Trash2,
+} from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 
 import { type CommentThread, type DiffCommentMessage } from '../../types/diff';
+import { useAgent } from '../agent/AgentContext';
 import { useClickOutside } from '../hooks/useClickOutside';
 import { copyTextToClipboard } from '../utils/clipboard';
 
@@ -213,6 +223,7 @@ export function CommentThreadCard({
   syntaxTheme,
 }: CommentThreadCardProps) {
   const [isCopied, setIsCopied] = useState(false);
+  const agent = useAgent();
   const [isReplying, setIsReplying] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const lineLabel = Array.isArray(thread.line)
@@ -299,6 +310,27 @@ export function CommentThreadCard({
         </div>
         {!isCollapsed && (
           <div className="flex items-center gap-2">
+            {agent.enabled && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  agent.askClaude(onGeneratePrompt(thread));
+                }}
+                className="whitespace-nowrap rounded px-2 py-1 text-xs transition-all"
+                style={{
+                  backgroundColor: 'var(--color-yellow-btn-bg)',
+                  color: 'var(--color-yellow-btn-text)',
+                  border: '1px solid var(--color-yellow-btn-border)',
+                }}
+                title="Send this thread to Claude"
+              >
+                <span className="inline-flex items-center gap-1">
+                  <Bot size={12} />
+                  Ask Claude
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleCopyThread}

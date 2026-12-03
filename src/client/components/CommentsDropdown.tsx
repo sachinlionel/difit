@@ -1,4 +1,4 @@
-import { Copy, Eraser, ChevronDown, Check, List } from 'lucide-react';
+import { Bot, Copy, Eraser, ChevronDown, Check, List } from 'lucide-react';
 import { useState, useRef } from 'react';
 
 import { useClickOutside } from '../hooks/useClickOutside';
@@ -9,6 +9,7 @@ interface CommentsDropdownProps {
   onCopyAll: () => void;
   onDeleteAll: () => void;
   onViewAll?: () => void;
+  onAskClaude?: () => void;
   direction?: 'down' | 'up';
   compact?: boolean;
 }
@@ -19,6 +20,7 @@ export function CommentsDropdown({
   onCopyAll,
   onDeleteAll,
   onViewAll,
+  onAskClaude,
   direction = 'down',
   compact = false,
 }: CommentsDropdownProps) {
@@ -117,6 +119,18 @@ export function CommentsDropdown({
             borderBottom: isUp ? 'none' : undefined,
           }}
         >
+          {onAskClaude && (
+            <button
+              onClick={() => {
+                onAskClaude();
+                setIsOpen(false);
+              }}
+              className="w-full text-left px-3 py-2 text-xs flex items-center gap-2 text-github-text-primary hover:bg-github-bg-tertiary transition-colors"
+            >
+              <Bot size={12} />
+              Ask Claude About All
+            </button>
+          )}
           {onViewAll && (
             <button
               onClick={handleViewAll}

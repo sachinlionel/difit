@@ -96,6 +96,7 @@ export function useViewedFiles(
           if (knownPaths.has(file.path)) continue;
           const shouldAutoMarkViewed =
             file.isGenerated ||
+            file.isTooLarge ||
             file.status === 'deleted' ||
             matchesAutoViewedPatterns(file.path, autoViewedPatterns);
           if (!shouldAutoMarkViewed) continue;

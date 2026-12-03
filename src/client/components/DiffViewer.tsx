@@ -16,6 +16,7 @@ import { getViewerForFile } from '../viewers/registry';
 import type { DiffViewerBodyProps } from '../viewers/types';
 
 import { DiffViewerHeader } from './DiffViewerHeader';
+import { FileEditor } from './FileEditor';
 import type { AppearanceSettings } from './SettingsModal';
 
 interface DiffViewerProps {
@@ -212,9 +213,11 @@ export const DiffViewer = memo(function DiffViewer({
   const isCollapsed = collapsedFiles.has(file.path);
   const containerRef = useRef<HTMLDivElement>(null);
   const [isVisible, setIsVisible] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
 
   const viewer = getViewerForFile(file);
   const hasBlobContent = baseCommitish !== 'stdin' && targetCommitish !== 'stdin';
+  const canEdit = hasBlobContent && file.status !== 'deleted';
   const canExpandHiddenLines = hasBlobContent && (viewer.canExpandHiddenLines?.(file) ?? false);
   // Tokenize the whole file so embedded blocks (e.g. <script>/<style>) are
   // highlighted by their own language instead of line-by-line, which can't see
@@ -332,10 +335,13 @@ export const DiffViewer = memo(function DiffViewer({
     reloadKey: diffVersion,
   });
 
+  // Where the viewer draws its own header controls; set once the header mounts.
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const lineNumberWidth = '4em';
   const ViewerComponent = viewer.Component;
   const viewerProps: DiffViewerBodyProps = {
     file,
+    headerSlot,
     threads,
     showAuthorBadges,
     diffMode,
@@ -375,9 +381,25 @@ export const DiffViewer = memo(function DiffViewer({
         onToggleCollapsed={onToggleCollapsed}
         onToggleAllCollapsed={onToggleAllCollapsed}
         onToggleReviewed={onToggleReviewed}
+        toolbarSlotRef={setHeaderSlot}
+        {...(canEdit ? { isEditing, onToggleEdit: () => setIsEditing((value) => !value) } : {})}
       />
 
-      {!isCollapsed && (
+      {!isCollapsed && isEditing && (
+        <FileEditor
+          filePath={file.path}
+          syntaxTheme={syntaxTheme}
+          onClose={() => setIsEditing(false)}
+        />
+      )}
+
+      {!isCollapsed && !isEditing && file.isTooLarge && (
+        <div className="px-4 py-6 text-center text-sm text-github-text-secondary">
+          Large diff not shown ({(file.additions + file.deletions).toLocaleString()} changed lines).
+        </div>
+      )}
+
+      {!isCollapsed && !isEditing && !file.isTooLarge && (
         <FileLevelTokensProvider value={fileLevelTokens}>
           <div className="overflow-y-auto">
             <ViewerComponent {...viewerProps} />

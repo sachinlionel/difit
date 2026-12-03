@@ -7,6 +7,7 @@ import {
   FilePen,
   FilePlus,
   FileX,
+  Pencil,
   Square,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -23,6 +24,12 @@ interface DiffViewerHeaderProps {
   onToggleCollapsed: (path: string) => void;
   onToggleAllCollapsed: (shouldCollapse: boolean) => void;
   onToggleReviewed: (path: string) => void;
+  // Present when the working copy can be edited in place (not stdin, not deleted).
+  isEditing?: boolean;
+  onToggleEdit?: () => void;
+  // Receives the element where the file's viewer puts its own controls, like the
+  // Diff / Preview tabs of Markdown and notebooks.
+  toolbarSlotRef?: (element: HTMLDivElement | null) => void;
 }
 
 const getFileIcon = (status: DiffFile['status']) => {
@@ -47,6 +54,9 @@ export const DiffViewerHeader = ({
   onToggleCollapsed,
   onToggleAllCollapsed,
   onToggleReviewed,
+  isEditing = false,
+  onToggleEdit,
+  toolbarSlotRef,
 }: DiffViewerHeaderProps) => {
   const [isCopied, setIsCopied] = useState(false);
 
@@ -125,6 +135,21 @@ export const DiffViewerHeader = ({
             -{file.deletions}
           </span>
         </div>
+        {toolbarSlotRef && <div ref={toolbarSlotRef} className="flex items-center empty:hidden" />}
+        {onToggleEdit && (
+          <button
+            onClick={onToggleEdit}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-all duration-200 ${
+              isEditing
+                ? 'bg-github-accent text-white'
+                : 'bg-github-bg-secondary text-github-text-primary border border-github-border hover:bg-github-bg-tertiary hover:border-github-text-muted'
+            }`}
+            title={isEditing ? 'Back to the diff' : 'Edit this file here, in the working tree'}
+          >
+            <Pencil size={14} />
+            Edit
+          </button>
+        )}
         <button
           onClick={() => onToggleReviewed(file.path)}
           className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-all duration-200 ${

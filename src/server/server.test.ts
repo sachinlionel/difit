@@ -438,6 +438,69 @@ describe('Server Integration Tests', () => {
     });
   });
 
+  describe('Local request hardening', () => {
+    let port: number;
+
+    beforeEach(async () => {
+      const result = await startServer({
+        selection: { targetCommitish: 'HEAD', baseCommitish: 'HEAD^' },
+        preferredPort: 9050,
+      });
+      servers.push(result.server);
+      port = result.port;
+    });
+
+    it('refuses to read or write under .git (config/hook planting)', async () => {
+      const write = await fetch(`http://localhost:${port}/api/working-file`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: '.git/config', content: '[core]\n' }),
+      });
+      expect(write.status).toBe(400);
+      expect(((await write.json()) as any).error).toBe('File path outside repository');
+
+      const pointer = await fetch(`http://localhost:${port}/api/working-file`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: '.git', content: 'gitdir: /tmp/fake' }),
+      });
+      expect(pointer.status).toBe(400);
+
+      const read = await fetch(
+        `http://localhost:${port}/api/working-file?path=${encodeURIComponent('.GIT/config')}`,
+      );
+      expect(read.status).toBe(400);
+    });
+
+    it('ignores editor commands supplied by the request body', async () => {
+      // `id` is the only field the server reads; command/argsTemplate must not
+      // override it (here: id "none" wins, nothing is spawned).
+      const response = await fetch(`http://localhost:${port}/api/open-in-editor`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filePath: 'test.js',
+          editor: { id: 'none', command: 'sh', argsTemplate: '-c "touch /tmp/pwned"' },
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as any).error).toBe('Open in editor is disabled');
+    });
+
+    it('refuses a browser-configured custom editor', async () => {
+      const response = await fetch(`http://localhost:${port}/api/open-in-editor`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filePath: 'test.js',
+          editor: { id: 'custom', command: 'sh', argsTemplate: '-c "touch /tmp/pwned"' },
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as any).error).toContain('cannot be set from the browser');
+    });
+  });
+
   describe('API endpoints', () => {
     let port: number;
 
@@ -1388,21 +1451,30 @@ describe('Server Integration Tests', () => {
   });
 
   describe('CORS configuration', () => {
-    it('sets correct CORS headers', async () => {
+    it('echoes only local Origins and rejects foreign ones', async () => {
       const result = await startServer({
         selection: { targetCommitish: 'HEAD', baseCommitish: 'HEAD^' },
       });
       servers.push(result.server);
 
-      const response = await fetch(`http://localhost:${result.port}/api/diff`);
+      // Same-origin request (no Origin header): no CORS headers needed.
+      const plain = await fetch(`http://localhost:${result.port}/api/diff`);
+      expect(plain.ok).toBe(true);
+      expect(plain.headers.get('Access-Control-Allow-Origin')).toBeNull();
 
-      expect(response.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:*');
-      expect(response.headers.get('Access-Control-Allow-Methods')).toBe(
-        'GET, POST, PUT, DELETE, OPTIONS',
-      );
-      expect(response.headers.get('Access-Control-Allow-Headers')).toBe(
-        'Origin, X-Requested-With, Content-Type, Accept',
-      );
+      // Local cross-port page (the Vite dev client): Origin echoed back.
+      const local = await fetch(`http://localhost:${result.port}/api/diff`, {
+        headers: { Origin: 'http://localhost:5173' },
+      });
+      expect(local.ok).toBe(true);
+      expect(local.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:5173');
+
+      // Foreign page: refused outright, nothing granted.
+      const foreign = await fetch(`http://localhost:${result.port}/api/diff`, {
+        headers: { Origin: 'https://evil.example' },
+      });
+      expect(foreign.status).toBe(403);
+      expect(foreign.headers.get('Access-Control-Allow-Origin')).toBeNull();
     });
   });
 

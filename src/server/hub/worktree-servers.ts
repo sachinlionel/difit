@@ -6,6 +6,7 @@ import type { AgentEvent } from '../../types/agent.js';
 import type { HubChat } from '../../types/hub.js';
 
 import type { HubStore } from './hub-store.js';
+import { fetchPrDiffComments, type DifitStartupComment } from './pr-view.js';
 import { git } from './repos.js';
 
 const CLI_PATH = fileURLToPath(new URL('../../cli/index.js', import.meta.url));
@@ -39,6 +40,8 @@ export class WorktreeServers {
   constructor(
     private readonly store: HubStore,
     private readonly onChange: (chat: HubChat) => void,
+    // Passed to children as DIFIT_HUB_URL, so chats (the hub-todo skill) can call the hub API.
+    private readonly hubUrl?: string,
   ) {}
 
   chat(path: string): HubChat {
@@ -80,6 +83,11 @@ export class WorktreeServers {
     }
 
     const stored = this.store.get(path);
+    // The PR's unresolved review threads, pinned onto the diff as startup comments. Fetched
+    // alongside the base fetch; a worktree without a PR (or gh trouble) just gets none.
+    const prCommentsPromise: Promise<DifitStartupComment[]> = fetchPrDiffComments(path).catch(
+      () => [],
+    );
     // Fetch the base first: a stale origin/<base> shows everyone else's changes since as part of
     // this branch (a year-old origin/main made a 9-file PR look like 256 files).
     const baseBranch = options.baseBranch ?? options.defaultBranch;
@@ -87,10 +95,12 @@ export class WorktreeServers {
     const base = (await refExists(path, `origin/${baseBranch}`))
       ? `origin/${baseBranch}`
       : undefined;
+    const prComments = await prCommentsPromise;
     const args = [
       CLI_PATH,
       '.',
       ...(base ? [base, '--merge-base'] : []),
+      ...prComments.flatMap((comment) => ['--comment', JSON.stringify(comment)]),
       '--include-untracked',
       '--port',
       String(stored.port ?? (await this.freePortHint())),
@@ -105,7 +115,9 @@ export class WorktreeServers {
     ];
     // NODE_ENV=development would make the child serve the dev-mode stub page
     // (meant for the Vite dev loop) instead of the built client the hub embeds.
-    const env = { ...process.env, DIFIT_CLAUDE: '1' };
+    const env: NodeJS.ProcessEnv = { ...process.env, DIFIT_CLAUDE: '1' };
+    if (this.hubUrl) env.DIFIT_HUB_URL = this.hubUrl;
+    if (stored.lean) env.DIFIT_LEAN = stored.lean;
     delete env.NODE_ENV;
     const child = spawn(process.execPath, args, {
       cwd: path,

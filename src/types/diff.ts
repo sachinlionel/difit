@@ -6,6 +6,8 @@ export interface DiffFile {
   deletions: number;
   chunks: DiffChunk[];
   isGenerated?: boolean;
+  // Diff too big to send to the browser (chunks left out, counts kept).
+  isTooLarge?: boolean;
 }
 
 export interface DiffChunk {

@@ -1,4 +1,5 @@
 import { diffLines } from 'diff';
+import { createPortal } from 'react-dom';
 import React, { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -12,6 +13,7 @@ import { extractMarkdownText, isElementWithCodeProps, isSafeUrl } from '../utils
 import { PreviewModeTabs, type PreviewMode } from './PreviewModeTabs';
 import { TextDiffViewer } from './TextDiffViewer';
 import type { DiffViewerBodyProps } from './types';
+import { handlePopupLinkClick } from '../utils/openPopup';
 
 type PreviewLineType = 'add' | 'delete' | 'context';
 
@@ -632,6 +634,7 @@ const getMarkdownComponents = (syntaxTheme?: DiffViewerBodyProps['syntaxTheme'])
       <a
         href={safeHref}
         target={isExternal ? '_blank' : undefined}
+        onClick={isExternal ? handlePopupLinkClick : undefined}
         rel={isExternal ? 'noreferrer' : undefined}
         className="text-sky-400 hover:text-sky-300 underline underline-offset-4"
       >
@@ -1201,9 +1204,17 @@ export function NotebookDiffViewer(props: DiffViewerBodyProps) {
 
   return (
     <div className="bg-github-bg-primary">
-      <div className="flex items-center justify-between border-b border-github-border px-4 py-2">
-        <PreviewModeTabs mode={mode} hasFullPreview={hasFullPreview} onModeChange={setMode} />
-      </div>
+      {/* The tabs sit in the file header bar when it offers a spot, else in a row of their own. */}
+      {props.headerSlot ? (
+        createPortal(
+          <PreviewModeTabs mode={mode} hasFullPreview={hasFullPreview} onModeChange={setMode} />,
+          props.headerSlot,
+        )
+      ) : (
+        <div className="flex items-center justify-between border-b border-github-border px-4 py-2">
+          <PreviewModeTabs mode={mode} hasFullPreview={hasFullPreview} onModeChange={setMode} />
+        </div>
+      )}
 
       {mode === 'diff' && <TextDiffViewer {...props} />}
 

@@ -77,6 +77,12 @@ const COLOR_VISION_MODES = [
     label: 'Deuteranopia',
     tooltip: 'Deuteranopia mode uses blue/orange instead of green/red for diffs.',
   },
+  {
+    id: 'redTint',
+    label: 'Red tint',
+    tooltip:
+      'For a red screen filter (against blue light): additions are light, deletions dark, and nothing relies on blue.',
+  },
 ] as const;
 
 const SETTINGS_SECTIONS = [

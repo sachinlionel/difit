@@ -7,6 +7,8 @@ import type { MergedChunk } from '../hooks/useExpandedLines';
 
 export type DiffViewerBodyProps = {
   file: DiffFile;
+  // A spot in the file header bar where a viewer can put its own controls (via a portal).
+  headerSlot?: HTMLElement | null;
   threads: CommentThread[];
   showAuthorBadges?: boolean;
   diffMode: DiffViewMode;

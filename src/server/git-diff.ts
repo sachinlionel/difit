@@ -13,6 +13,10 @@ import { getMergeBaseTargetRef, normalizeBaseMode } from '../utils/diffSelection
 
 import { isGeneratedFile } from './generated-file-check.js';
 
+// Past this many changed lines a file's diff is left out; rendering it would freeze the page
+// (e.g. a committed data dump).
+export const MAX_RENDERED_DIFF_LINES = 10_000;
+
 export class GitDiffParser {
   private git: SimpleGit;
   private repoPath: string;
@@ -509,12 +513,14 @@ export class GitDiffParser {
     const chunks = this.parseChunks(lines);
 
     const { additions, deletions } = this.countLinesFromChunks(chunks);
+    const isTooLarge = additions + deletions > MAX_RENDERED_DIFF_LINES;
     return {
       ...baseFile,
       additions,
       deletions,
-      chunks,
+      chunks: isTooLarge ? [] : chunks,
       isGenerated: isGeneratedFile(path).isGenerated,
+      ...(isTooLarge ? { isTooLarge } : {}),
     };
   }
 

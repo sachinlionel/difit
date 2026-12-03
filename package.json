@@ -64,6 +64,7 @@
     "perf:compare": "node scripts/compare-performance.js"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.301",
     "@floating-ui/react": "^0.27.16",
     "@parcel/watcher": "^2.5.1",
     "commander": "^15.0.0",
@@ -82,7 +83,8 @@
     "react-markdown": "^10.1.0",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
-    "simple-git": "^3.28.0"
+    "simple-git": "^3.28.0",
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.11",

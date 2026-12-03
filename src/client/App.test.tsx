@@ -718,8 +718,12 @@ describe('App Component - Diff Mode Persistence', () => {
     fireEvent.click(refreshButton);
 
     await waitFor(() => {
-      // 4 calls: initial /api/diff, /api/revisions, initial /api/comments sync, and refresh /api/diff
-      expect(mockGlobalFetch).toHaveBeenCalledTimes(4);
+      // The refresh refetches the diff: the initial /api/diff call plus one for the refresh.
+      // (Other mount-time calls - revisions, comments, user settings, agent info - vary.)
+      const diffCalls = mockGlobalFetch.mock.calls.filter((call) =>
+        String(call[0]).includes('/api/diff'),
+      );
+      expect(diffCalls).toHaveLength(2);
     });
 
     await waitFor(() => {

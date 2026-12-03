@@ -11,6 +11,8 @@
   --color-github-accent: #238636;
   --color-github-danger: #da3633;
   --color-github-warning: #d29922;
+  --color-github-info: #0ea5e9;
+  --color-github-merged: #c084fc;
 
   --color-diff-addition-bg: #0d4429;
   --color-diff-addition-border: #1b7c3d;
@@ -191,9 +193,9 @@ tr.drag-selected td::after {
   content: "";
   position: absolute;
   inset: 0;
-  background-color: #dbeafe;
+  background-color: var(--color-blue-100);
   opacity: 0.3;
-  border: 0 solid #3b82f6;
+  border: 0 solid var(--color-blue-500);
   pointer-events: none;
 }
 
@@ -275,4 +277,35 @@ tr.drag-selected-last td::after {
 [data-color-vision="deuteranopia"][data-theme="light"] {
   --word-diff-added-bg: rgba(9, 105, 218, 0.3);
   --word-diff-removed-bg: rgba(191, 135, 0, 0.3);
+}
+
+/* Red tint: added words bright, removed words dark */
+[data-color-vision="redTint"][data-theme="dark"] {
+  --word-diff-added-bg: rgba(176, 186, 128, 0.35);
+  --word-diff-removed-bg: rgba(0, 0, 0, 0.5);
+}
+
+[data-color-vision="redTint"][data-theme="light"] {
+  --word-diff-added-bg: rgba(245, 240, 215, 0.95);
+  --word-diff-removed-bg: rgba(90, 50, 30, 0.25);
+}
+
+/* Red tint: blues turn almost black under a red filter, so selection, focus and links
+   use warm sand and ochre instead */
+[data-color-vision="redTint"] {
+  --color-blue-100: #efe3c4;
+  --color-blue-500: #c9a04a;
+  --color-blue-600: #c9a04a;
+  --color-sky-300: #e8d9b5;
+  --color-sky-400: #d9bf85;
+  --color-sky-500: #c9a04a;
+}
+
+/* On the light parchment, pale sand is unreadable: links use dark ochre (about 5:1) */
+[data-color-vision="redTint"][data-theme="light"] {
+  --color-blue-500: #8a6a26;
+  --color-blue-600: #7a5a1e;
+  --color-sky-300: #5e4515;
+  --color-sky-400: #7a5a1e;
+  --color-sky-500: #7a5a1e;
 }

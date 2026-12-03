@@ -1,5 +1,7 @@
-import { spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { createHash } from 'crypto';
+import { readFile, stat, writeFile } from 'fs/promises';
+import { promisify } from 'util';
 import { type Server } from 'http';
 import { join, dirname, isAbsolute, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
@@ -9,6 +11,16 @@ import open from 'open';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+import {
+  AGENT_IMAGE_MAX_BASE64,
+  AGENT_IMAGE_MAX_COUNT,
+  AGENT_IMAGE_MEDIA_TYPES,
+  type AgentImageAttachment,
+  type AgentPermissionDecision,
+  LEAN_LEVELS,
+  type AgentPermissionMode,
+  type LeanLevel,
+} from '../types/agent.js';
 import { type DiffMode } from '../types/watch.js';
 import { formatCommentsOutput } from '../utils/commentFormatting.js';
 import {
@@ -25,8 +37,10 @@ import {
 } from '../utils/editorOptions.js';
 import { getFileExtension } from '../utils/fileUtils.js';
 
+import { AgentSession } from './agent-session.js';
 import { FileWatcherService } from './file-watcher.js';
 import { GitDiffParser } from './git-diff.js';
+import { localOnlyGuard } from './local-guard.js';
 import { parseUserSettingsPatch, readUserConfig, updateUserClientSettings } from './user-config.js';
 
 import {
@@ -59,7 +73,41 @@ interface ServerOptions {
   diffMode?: DiffMode;
   repoPath?: string;
   contextLines?: number;
+  agent?: AgentServerOptions;
 }
+
+export interface AgentServerOptions {
+  model?: string;
+  resume?: string;
+  fork?: boolean;
+  permissionMode?: AgentPermissionMode;
+  lean?: LeanLevel;
+}
+
+// Tells the hub (when this chat runs under it) to remember the level for the worktree.
+async function rememberLean(path: string, level: LeanLevel): Promise<void> {
+  const hubUrl = process.env.DIFIT_HUB_URL;
+  if (!hubUrl) return;
+  try {
+    await fetch(`${hubUrl}/api/hub/lean`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, level }),
+    });
+  } catch {
+    // The hub is gone; the level still applies to this chat.
+  }
+}
+
+const AGENT_PERMISSION_MODES: readonly AgentPermissionMode[] = [
+  'default',
+  'auto',
+  'acceptEdits',
+  'plan',
+  'bypassPermissions',
+];
+// With a chat in progress, a page reload must not kill the server (and the Claude session).
+const AGENT_DISCONNECT_GRACE_MS = 15_000;
 
 const GENERATED_STATUS_CACHE_TTL_MS = 60_000;
 const MAX_DIFF_CACHE_ENTRIES = 8;
@@ -149,15 +197,13 @@ export async function startServer(
     return undefined;
   };
 
-  app.use(express.json());
+  // Host/Origin gate first: an unauthenticated localhost server is reachable from
+  // any web page via DNS rebinding unless it checks what the request was addressed
+  // to. Also answers CORS for local cross-port pages (the Vite dev client).
+  app.use(localOnlyGuard);
+  // Large enough for a few base64 chat images (the API caps each image at 5MB of bytes).
+  app.use(express.json({ limit: '60mb' }));
   app.use(express.text()); // For sendBeacon text/plain requests
-
-  app.use((_req, res, next) => {
-    res.header('Access-Control-Allow-Origin', 'http://localhost:*');
-    res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept');
-    next();
-  });
 
   // Skip validation if using stdin diff
   if (!options.stdinDiff) {
@@ -211,8 +257,19 @@ export async function startServer(
     }
 
     const normalizedFilepath = filepath.replace(/\\/g, '/');
-    const hasParentTraversal = normalizedFilepath.split('/').some((segment) => segment === '..');
-    if (isAbsolute(filepath) || normalizedFilepath.startsWith('/') || hasParentTraversal) {
+    const segments = normalizedFilepath.split('/');
+    const hasParentTraversal = segments.some((segment) => segment === '..');
+    // The git dir is off limits: writing .git/config or the .git worktree pointer
+    // plants code that the next git invocation executes. Git never tracks paths
+    // under .git, so no legitimate diff or working file is lost by refusing them.
+    // Case-insensitive because the filesystem usually is (macOS).
+    const touchesGitDir = segments.some((segment) => segment.toLowerCase() === '.git');
+    if (
+      isAbsolute(filepath) ||
+      normalizedFilepath.startsWith('/') ||
+      hasParentTraversal ||
+      touchesGitDir
+    ) {
       return { ok: false, error: 'File path outside repository' };
     }
 
@@ -224,26 +281,13 @@ export async function startServer(
     return { ok: true, path: normalizedFilepath };
   }
 
-  interface EditorRequest {
-    readonly id: string | undefined;
-    readonly command: string | undefined;
-    readonly argsTemplate: string | undefined;
-  }
-
-  function parseEditorRequest(value: unknown): EditorRequest {
-    if (!value || typeof value !== 'object') {
-      return { id: undefined, command: undefined, argsTemplate: undefined };
-    }
-    const candidate = value as {
-      id?: unknown;
-      command?: unknown;
-      argsTemplate?: unknown;
-    };
-    return {
-      id: typeof candidate.id === 'string' ? candidate.id : undefined,
-      command: typeof candidate.command === 'string' ? candidate.command : undefined,
-      argsTemplate: typeof candidate.argsTemplate === 'string' ? candidate.argsTemplate : undefined,
-    };
+  // SECURITY: the request may only pick a preset id. Any `command`/`argsTemplate`
+  // in the body is ignored - an unauthenticated HTTP request must never choose the
+  // executable this server spawns.
+  function parseEditorId(value: unknown): string | undefined {
+    if (!value || typeof value !== 'object') return undefined;
+    const id = (value as { id?: unknown }).id;
+    return typeof id === 'string' ? id : undefined;
   }
 
   const commentSessions = new Map<string, CommentSessionState>();
@@ -879,36 +923,26 @@ export async function startServer(
     }
     const resolvedPath = resolve(repositoryPath, filepathResult.path);
 
-    const editorRequest = parseEditorRequest(editor);
-    const editorId =
-      editorRequest.id ?? process.env.DIFIT_EDITOR ?? process.env.EDITOR ?? undefined;
+    const editorId = parseEditorId(editor) ?? process.env.DIFIT_EDITOR ?? process.env.EDITOR;
 
     if (editorId?.toLowerCase() === NONE_EDITOR_ID) {
       res.status(400).json({ error: 'Open in editor is disabled' });
       return;
     }
 
-    // The browser always sends command + argsTemplate in the body, so we use
-    // those directly. We only fall back to the preset table when neither is
-    // provided (for example, when DIFIT_EDITOR is set and there's no body).
-    let command: string;
-    let argsTemplate: string;
-    if (editorRequest.command !== undefined || editorRequest.argsTemplate !== undefined) {
-      command = (editorRequest.command ?? '').trim();
-      argsTemplate = (editorRequest.argsTemplate ?? '').trim();
-    } else {
-      const preset = resolveEditorOption(editorId);
-      command = preset.command;
-      argsTemplate = preset.argsTemplate;
+    if (editorId?.toLowerCase() === CUSTOM_EDITOR_ID) {
+      res.status(400).json({
+        error:
+          'Custom editor commands cannot be set from the browser. Pick a preset, or start difit with DIFIT_EDITOR=<preset id>.',
+      });
+      return;
     }
 
+    const preset = resolveEditorOption(editorId);
+    const command = preset.command;
+    const argsTemplate = preset.argsTemplate;
     if (!command || !argsTemplate) {
-      const isCustom = editorId?.toLowerCase() === CUSTOM_EDITOR_ID;
-      res.status(400).json({
-        error: isCustom
-          ? 'Custom editor is not configured. Set a command and arguments in Settings > System.'
-          : 'Open in editor is not configured',
-      });
+      res.status(400).json({ error: 'Open in editor is not configured' });
       return;
     }
 
@@ -957,6 +991,247 @@ export async function startServer(
     res.json({ success: true });
   });
 
+  // Every file in the working tree (tracked + untracked, ignoring .gitignore),
+  // for the "edit any file" picker.
+  app.get('/api/working-files', async (_req, res) => {
+    if (options.stdinDiff) {
+      res.status(400).json({ error: 'Not available for stdin diff' });
+      return;
+    }
+    try {
+      const { stdout } = await promisify(execFile)(
+        'git',
+        ['ls-files', '--cached', '--others', '--exclude-standard'],
+        { cwd: repositoryPath, maxBuffer: 32 * 1024 * 1024 },
+      );
+      res.json({ files: stdout.split('\n').filter(Boolean) });
+    } catch (error) {
+      console.error('Error listing working tree files:', error);
+      res.status(500).json({ error: 'Failed to list working tree files' });
+    }
+  });
+
+  // Working-tree file content for the inbuilt editor. The diff shows committed state;
+  // this reads and writes the checkout itself.
+  const MAX_EDITABLE_BYTES = 2 * 1024 * 1024;
+  const workingFilePath = (
+    raw: unknown,
+  ): { ok: true; path: string } | { ok: false; error: string } => {
+    if (options.stdinDiff) return { ok: false, error: 'Editing is not available for stdin diff' };
+    if (typeof raw !== 'string') return { ok: false, error: 'path is required' };
+    return parseRepositoryRelativePath(raw);
+  };
+
+  app.get('/api/working-file', async (req, res) => {
+    const parsed = workingFilePath(req.query.path);
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    const absolutePath = resolve(repositoryPath, parsed.path);
+    try {
+      const stats = await stat(absolutePath);
+      if (!stats.isFile()) {
+        res.status(400).json({ error: 'Not a regular file' });
+        return;
+      }
+      if (stats.size > MAX_EDITABLE_BYTES) {
+        res.status(400).json({ error: 'File is too large to edit here' });
+        return;
+      }
+      const content = await readFile(absolutePath, 'utf8');
+      if (content.includes('\0')) {
+        res.status(400).json({ error: 'Binary files cannot be edited here' });
+        return;
+      }
+      res.json({ content, mtimeMs: stats.mtimeMs });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      res.status(code === 'ENOENT' ? 404 : 500).json({
+        error: code === 'ENOENT' ? 'File not found in the working tree' : 'Failed to read file',
+      });
+    }
+  });
+
+  app.post('/api/working-file', async (req, res) => {
+    const body = (req.body ?? {}) as { path?: unknown; content?: unknown; baseMtimeMs?: unknown };
+    const parsed = workingFilePath(body.path);
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    if (typeof body.content !== 'string') {
+      res.status(400).json({ error: 'content is required' });
+      return;
+    }
+    if (body.content.includes('\0')) {
+      res.status(400).json({ error: 'Binary content cannot be written here' });
+      return;
+    }
+    if (Buffer.byteLength(body.content, 'utf8') > MAX_EDITABLE_BYTES) {
+      res.status(400).json({ error: 'File is too large to edit here' });
+      return;
+    }
+    const absolutePath = resolve(repositoryPath, parsed.path);
+    try {
+      // Refuse to clobber edits made elsewhere (another editor, a Claude chat)
+      // since this file was loaded; the client reloads and the user re-applies.
+      if (typeof body.baseMtimeMs === 'number') {
+        const current = await stat(absolutePath).catch(() => null);
+        if (current && Math.abs(current.mtimeMs - body.baseMtimeMs) > 0.5) {
+          res.status(409).json({ error: 'File changed on disk since you opened it' });
+          return;
+        }
+      }
+      await writeFile(absolutePath, body.content, 'utf8');
+      const stats = await stat(absolutePath);
+      res.json({ mtimeMs: stats.mtimeMs });
+    } catch (error) {
+      console.error('Error saving file:', error);
+      res.status(500).json({ error: 'Failed to save file' });
+    }
+  });
+
+  const agentSession = options.agent
+    ? new AgentSession({
+        cwd: repositoryPath,
+        ...options.agent,
+        addComments: (imports) => {
+          const session = getOrCreateCommentSession(currentCommentSelection);
+          const merged = mergeCommentImports(session.threads, normalizeCommentImports(imports));
+          updateCommentSession(currentCommentSelection, merged.threads);
+          return { count: imports.length, warnings: merged.warnings };
+        },
+      })
+    : null;
+  await agentSession?.loadHistory();
+
+  let heartbeatClients = 0;
+
+  app.get('/api/agent/info', (_req, res) => {
+    res.json({ enabled: agentSession !== null });
+  });
+
+  app.get('/api/agent/stream', (req, res) => {
+    if (!agentSession) {
+      res.status(404).json({ error: 'Claude chat is not enabled (start difit with --claude)' });
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+    agentSession.addClient(res);
+    trackTabConnection(req);
+    req.on('close', () => {
+      agentSession.removeClient(res);
+    });
+  });
+
+  // Chat image attachments: a bounded list of known image types, base64 only.
+  const parseAgentImages = (value: unknown): AgentImageAttachment[] | undefined => {
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value)) throw new Error('images must be an array');
+    if (value.length > AGENT_IMAGE_MAX_COUNT) {
+      throw new Error(`At most ${AGENT_IMAGE_MAX_COUNT} images per message`);
+    }
+    return value.map((item: unknown) => {
+      const image = (item ?? {}) as Record<string, unknown>;
+      const mediaType = image.mediaType as AgentImageAttachment['mediaType'];
+      if (!AGENT_IMAGE_MEDIA_TYPES.includes(mediaType)) {
+        throw new Error('Unsupported image type; use PNG, JPEG, GIF or WebP');
+      }
+      const data = image.data;
+      if (typeof data !== 'string' || data.length === 0 || !/^[A-Za-z0-9+/=]+$/.test(data)) {
+        throw new Error('Image data must be base64');
+      }
+      if (data.length > AGENT_IMAGE_MAX_BASE64) {
+        throw new Error('Each image must be 5MB or smaller');
+      }
+      return { mediaType, data };
+    });
+  };
+
+  const withAgent =
+    (handler: (session: AgentSession, body: Record<string, unknown>) => Promise<void> | void) =>
+    async (req: express.Request, res: express.Response) => {
+      if (!agentSession) {
+        res.status(404).json({ error: 'Claude chat is not enabled (start difit with --claude)' });
+        return;
+      }
+      try {
+        const body: unknown = req.body;
+        await handler(
+          agentSession,
+          typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {},
+        );
+        res.json({ success: true });
+      } catch (error) {
+        res.status(400).json({ error: error instanceof Error ? error.message : 'Unknown error' });
+      }
+    };
+
+  app.post(
+    '/api/agent/message',
+    withAgent((session, body) => {
+      if (typeof body.text !== 'string') {
+        throw new Error('text must be a string');
+      }
+      session.send(
+        body.text,
+        typeof body.diffContext === 'string' ? body.diffContext : undefined,
+        parseAgentImages(body.images),
+      );
+    }),
+  );
+
+  app.post(
+    '/api/agent/permission',
+    withAgent((session, body) => {
+      session.decide(body as unknown as AgentPermissionDecision);
+    }),
+  );
+
+  app.post(
+    '/api/agent/interrupt',
+    withAgent((session) => session.interrupt()),
+  );
+
+  app.post(
+    '/api/agent/compact',
+    withAgent((session) => session.compact()),
+  );
+
+  app.post(
+    '/api/agent/reset',
+    withAgent((session) => session.reset()),
+  );
+
+  app.put(
+    '/api/agent/settings',
+    withAgent(async (session, body) => {
+      if (body.mode !== undefined) {
+        if (!AGENT_PERMISSION_MODES.includes(body.mode as AgentPermissionMode)) {
+          throw new Error(`Unknown permission mode: ${String(body.mode)}`);
+        }
+        await session.setMode(body.mode as AgentPermissionMode);
+      }
+      if (body.lean !== undefined) {
+        if (!LEAN_LEVELS.includes(body.lean as LeanLevel)) {
+          throw new Error(`Unknown lean level: ${String(body.lean)}`);
+        }
+        session.setLean(body.lean as LeanLevel);
+        void rememberLean(repositoryPath, body.lean as LeanLevel);
+      }
+      if (body.model !== undefined) {
+        await session.setModel(
+          typeof body.model === 'string' && body.model ? body.model : undefined,
+        );
+      }
+    }),
+  );
+
   // Function to output comments when server shuts down
   function outputFinalComments() {
     const session = getOrCreateCommentSession(currentCommentSelection);
@@ -998,26 +1273,43 @@ export async function startServer(
       res.write('data: heartbeat\n\n');
     }, 5000);
 
+    trackTabConnection(req);
+    req.on('close', () => clearInterval(heartbeatInterval));
+  });
+
+  // Counts open tab connections (heartbeat, or the Claude chat stream which doubles as one so a
+  // tab holds fewer of the browser's ~6 connections per host) and shuts down once all are gone.
+  function trackTabConnection(req: express.Request) {
+    heartbeatClients += 1;
+
     // When client disconnects (tab closed, navigation, etc.)
     req.on('close', () => {
-      clearInterval(heartbeatInterval);
+      heartbeatClients -= 1;
       if (options.keepAlive) {
         console.log('Client disconnected, but server is staying alive (--keep-alive)');
         console.log('Press Ctrl+C to stop the server');
       } else {
         // Add a small delay to ensure any pending sendBeacon requests are processed
-        setTimeout(async () => {
-          console.log('Client disconnected, shutting down server...');
+        setTimeout(
+          async () => {
+            // A reloaded tab reconnects within the grace period.
+            if (heartbeatClients > 0) {
+              return;
+            }
+            console.log('Client disconnected, shutting down server...');
 
-          // Stop file watcher
-          await fileWatcher.stop();
+            agentSession?.stop();
+            // Stop file watcher
+            await fileWatcher.stop();
 
-          outputFinalComments();
-          process.exit(0);
-        }, 100);
+            outputFinalComments();
+            process.exit(0);
+          },
+          agentSession ? AGENT_DISCONNECT_GRACE_MS : 100,
+        );
       }
     });
-  });
+  }
 
   // Always runs in production mode when distributed as a CLI tool
   const isProduction =
@@ -1071,8 +1363,8 @@ export async function startServer(
   }
 
   // Check if diff is empty and skip browser opening
-  if (initialDiffData.isEmpty) {
-    // Don't open browser if no differences found
+  if (initialDiffData.isEmpty && !agentSession) {
+    // Don't open browser if no differences found (with chat, an empty diff is a fine start)
   } else if (options.openBrowser) {
     try {
       await open(url);
@@ -1081,7 +1373,7 @@ export async function startServer(
     }
   }
 
-  return { port, url, isEmpty: initialDiffData.isEmpty || false, server };
+  return { port, url, isEmpty: (initialDiffData.isEmpty && !agentSession) || false, server };
 }
 
 async function startServerWithFallback(

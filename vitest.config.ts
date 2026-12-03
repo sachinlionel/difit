@@ -15,6 +15,10 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'dev/**/*.test.ts'],
     setupFiles: ['./vitest.setup.ts'],
     pool: 'forks',
+    // Node >= 25 defines a global `localStorage` that is undefined unless
+    // --localstorage-file is passed; its mere presence makes vitest skip
+    // happy-dom's localStorage, breaking every test that touches storage.
+    execArgv: ['--no-experimental-webstorage'],
   },
   resolve: {
     alias: [

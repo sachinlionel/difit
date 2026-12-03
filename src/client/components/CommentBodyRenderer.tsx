@@ -10,10 +10,11 @@ import { extractMarkdownText, isElementWithCodeProps, isSafeUrl } from '../utils
 import { DiffCodeLine } from './DiffCodeLine';
 import { PrismSyntaxHighlighter } from './PrismSyntaxHighlighter';
 import type { AppearanceSettings } from './SettingsModal';
+import { handlePopupLinkClick } from '../utils/openPopup';
 
-const COMMENT_REMARK_PLUGINS = [remarkGfm, remarkBreaks];
+export const COMMENT_REMARK_PLUGINS = [remarkGfm, remarkBreaks];
 
-const transformCommentUrl = (url: string) => (isSafeUrl(url) ? url : '');
+export const transformCommentUrl = (url: string) => (isSafeUrl(url) ? url : '');
 
 type SuggestionPart = {
   type: 'text';
@@ -86,7 +87,7 @@ function CommentDiffCodeBlock({ code }: { code: string }) {
   );
 }
 
-const getCommentMarkdownComponents = (syntaxTheme?: AppearanceSettings['syntaxTheme']) => ({
+export const getCommentMarkdownComponents = (syntaxTheme?: AppearanceSettings['syntaxTheme']) => ({
   h1: ({ children }: { children?: React.ReactNode }) => (
     <h1 className="text-lg font-semibold mt-4 mb-2 first:mt-0">{children}</h1>
   ),
@@ -135,6 +136,7 @@ const getCommentMarkdownComponents = (syntaxTheme?: AppearanceSettings['syntaxTh
       <a
         href={safeHref}
         target={isExternal ? '_blank' : undefined}
+        onClick={isExternal ? handlePopupLinkClick : undefined}
         rel={isExternal ? 'noreferrer' : undefined}
         className="text-sky-400 hover:text-sky-300 underline underline-offset-4"
       >
