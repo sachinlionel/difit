@@ -6,12 +6,13 @@ import { execFileSync } from 'child_process';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { claudeConfigRepo } from './claude-config.js';
 import { applyCleanup, planCleanup } from './cleanup.js';
 import { CommandAutomations } from './command-automations.js';
 import { checkWorktreeDelete, deleteWorktree } from './delete-worktree.js';
 import { parseDockerDate } from './disk-cleanup.js';
 import { HubStore } from './hub-store.js';
-import { pickPullRequests } from './pull-requests.js';
+import { pickPullRequests, summarizeChecks } from './pull-requests.js';
 import { discoverRepos, inspectRepo, parseGitHubRemote, parseWorktreeList } from './repos.js';
 import {
   cleanBranchName,
@@ -59,6 +60,16 @@ describe('discoverRepos', () => {
     const repos = await discoverRepos([dir], ['me']);
     expect(repos.map((repo) => repo.name).sort()).toEqual(['local-notes', 'mine']);
   });
+  it('also lists repos given by path outside the roots, like ~/.claude', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'difit-hub-'));
+    const config = join(dir, 'home', '.claude');
+    execFileSync('git', ['init', '-q', config]);
+
+    expect(claudeConfigRepo(config)).toBe(config);
+    expect(claudeConfigRepo(join(dir, 'missing'))).toBeUndefined();
+    const repos = await discoverRepos([join(dir, 'roots')], ['me'], [config]);
+    expect(repos.map((repo) => repo.path)).toEqual([config]);
+  });
 });
 
 describe('parseWorktreeList', () => {
@@ -100,6 +111,22 @@ describe('branch names', () => {
   it('falls back to a slug of the task', () => {
     expect(slugify('  Add retry/backoff to S3 upload!! ')).toBe('add-retry-backoff-to-s3-upload');
     expect(fallbackBranchName('???')).toBe('task/task');
+  });
+});
+
+describe('summarizeChecks', () => {
+  it('fails on any failed check, else pends on any unfinished one', () => {
+    expect(summarizeChecks([])).toBeUndefined();
+    expect(
+      summarizeChecks([{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { state: 'SUCCESS' }]),
+    ).toBe('pass');
+    expect(summarizeChecks([{ status: 'COMPLETED', conclusion: 'SKIPPED' }])).toBe('pass');
+    expect(summarizeChecks([{ status: 'IN_PROGRESS' }, { state: 'SUCCESS' }])).toBe('pending');
+    expect(summarizeChecks([{ state: 'PENDING' }])).toBe('pending');
+    expect(
+      summarizeChecks([{ status: 'IN_PROGRESS' }, { status: 'COMPLETED', conclusion: 'FAILURE' }]),
+    ).toBe('fail');
+    expect(summarizeChecks([{ state: 'ERROR' }])).toBe('fail');
   });
 });
 
@@ -627,6 +654,27 @@ describe('checkWorktreeDelete / deleteWorktree', () => {
     const list = run(repoPath, 'worktree', 'list');
     expect(list).toContain(dirty);
     expect(list).toContain(unpushed);
+  });
+
+  it('force deletes unsaved work and unmerged branches, but never the main checkout', async () => {
+    const { repoPath, run, addWorktree, loadRepo } = setup();
+    const dirty = addWorktree('dirty');
+    execFileSync('touch', [join(dirty, 'notes.txt')]);
+    const unpushed = addWorktree('unpushed');
+    run(unpushed, 'commit', '-q', '--allow-empty', '-m', 'wip');
+    const repo = await loadRepo();
+
+    expect(await checkWorktreeDelete(repo, repoPath)).not.toHaveProperty('canForce');
+    await expect(deleteWorktree(repo, repoPath, { force: true })).rejects.toThrow('main checkout');
+    await deleteWorktree(repo, dirty, { force: true });
+    expect(await deleteWorktree(repo, unpushed, { force: true, deleteBranch: true })).toMatchObject(
+      { branchDeleted: true },
+    );
+
+    const list = run(repoPath, 'worktree', 'list');
+    expect(list).not.toContain(dirty);
+    expect(list).not.toContain(unpushed);
+    expect(run(repoPath, 'branch', '--list', 'unpushed')).toBe('');
   });
 });
 

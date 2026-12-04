@@ -25,21 +25,30 @@ export async function checkWorktreeDelete(
   }
   const reason = await keepReason(worktree);
   return reason
-    ? { ...base, canDelete: false, reason: `It ${reason}; deleting it would lose that work` }
+    ? {
+        ...base,
+        canDelete: false,
+        canForce: true,
+        reason: `It ${reason}; deleting it would lose that work`,
+      }
     : { ...base, canDelete: true };
 }
 
 // `git worktree remove` without --force, so git refuses if anything changed since the check.
 // The branch is only deleted with `git branch -d`, which refuses unmerged branches.
+// `force` gives up unsaved work on purpose: --force and `git branch -D`.
 export async function deleteWorktree(
   repo: HubRepo,
   path: string,
-  options: { deleteBranch?: boolean } = {},
+  options: { deleteBranch?: boolean; force?: boolean } = {},
 ): Promise<HubWorktreeDeleteResult> {
   const check = await checkWorktreeDelete(repo, path);
-  if (!check.canDelete) throw new Error(check.reason ?? 'This worktree cannot be deleted');
+  const force = options.force === true && check.canForce === true;
+  if (!check.canDelete && !force) {
+    throw new Error(check.reason ?? 'This worktree cannot be deleted');
+  }
   try {
-    await git(repo.path, ['worktree', 'remove', path]);
+    await git(repo.path, ['worktree', 'remove', ...(force ? ['--force'] : []), path]);
   } catch (error) {
     throw new Error(`git refused to remove the worktree: ${gitError(error)}`, { cause: error });
   }
@@ -50,7 +59,7 @@ export async function deleteWorktree(
   };
   if (!options.deleteBranch || !check.branch) return result;
   try {
-    await git(repo.path, ['branch', '-d', check.branch]);
+    await git(repo.path, ['branch', force ? '-D' : '-d', check.branch]);
     return { ...result, branchDeleted: true };
   } catch (error) {
     return { ...result, branchError: gitError(error) };

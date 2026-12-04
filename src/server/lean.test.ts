@@ -28,5 +28,11 @@ describe('leanAppend', () => {
   it('asks the review for a delete-list with file:line and the rung', () => {
     expect(LEAN_REVIEW_PROMPT).toContain('file:line');
     expect(LEAN_REVIEW_PROMPT).toContain('which rung applies');
+    expect(LEAN_REVIEW_PROMPT).toContain('Do not flag settings that only spell out a default');
+  });
+
+  it('asks the review for a security list next to the delete-list', () => {
+    expect(LEAN_REVIEW_PROMPT).toContain('Security: file:line');
+    expect(LEAN_REVIEW_PROMPT).toContain('Untrusted input');
   });
 });

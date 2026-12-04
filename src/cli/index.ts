@@ -5,7 +5,12 @@ import { simpleGit, type SimpleGit } from 'simple-git';
 
 import pkg from '../../package.json' with { type: 'json' };
 import { type AgentServerOptions, startServer } from '../server/server.js';
-import { LEAN_LEVELS, type AgentPermissionMode, type LeanLevel } from '../types/agent.js';
+import {
+  AUTO_PERSONA,
+  LEAN_LEVELS,
+  type AgentPermissionMode,
+  type LeanLevel,
+} from '../types/agent.js';
 import { type CommentImport, type DiffSelection } from '../types/diff.js';
 import { createDiffSelection } from '../utils/diffSelection.js';
 import { DiffMode } from '../types/watch.js';
@@ -130,6 +135,8 @@ function resolveAgentOptions(options: CliOptions): AgentServerOptions | undefine
     ...(LEAN_LEVELS.includes(process.env.DIFIT_LEAN as LeanLevel)
       ? { lean: process.env.DIFIT_LEAN as LeanLevel }
       : {}),
+    // The hub passes the worktree's remembered persona; a fresh chat picks one itself.
+    persona: process.env.DIFIT_PERSONA || AUTO_PERSONA,
   };
 }
 

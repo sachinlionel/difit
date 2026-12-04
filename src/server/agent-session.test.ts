@@ -492,4 +492,33 @@ describe('auto model routing', () => {
     expect(calls[0]?.options?.model).toBeUndefined();
     expect(calls[0]?.options?.resume).toBe('session-1');
   });
+  it('picks a persona with the model and puts it in the system prompt', async () => {
+    const { queryFn, calls } = routingQuery('engineering kubernetes');
+    const picked: string[] = [];
+    const chat = new AgentSession({
+      cwd: '/repo',
+      addComments: () => ({ count: 0, warnings: [] }),
+      model: 'auto',
+      persona: 'auto',
+      onPersonaPicked: (persona) => picked.push(persona),
+      listPersonasFn: () =>
+        Promise.resolve([
+          { name: 'kubernetes', description: 'k8s manifests', prompt: 'Check the overlays.' },
+          { name: 'terraform', description: 'modules', prompt: 'Never apply.' },
+        ]),
+      queryFn,
+    });
+    const events = collect(chat);
+    chat.send('the oauth2-proxy pod crashloops in dev');
+    await waitFor(() => calls.some((call) => call.options?.model === 'opus'));
+
+    const classifier = calls.find((call) => call.options?.model === 'haiku');
+    expect(String(classifier?.options?.systemPrompt)).toContain('- terraform: modules');
+    const chatCall = calls.find((call) => call.options?.model === 'opus');
+    const append = (chatCall?.options?.systemPrompt as { append?: string } | undefined)?.append;
+    expect(append).toContain('Persona: kubernetes\nCheck the overlays.');
+    expect(append).not.toContain('Never apply.');
+    expect(picked).toEqual(['kubernetes']);
+    expect(events.at(-1)).toMatchObject({ type: 'status', persona: 'kubernetes' });
+  });
 });

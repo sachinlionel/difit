@@ -15,6 +15,8 @@ export interface StoredWorktree {
   lastUsed?: number;
   // Lean mode level of the worktree's chat; absent means off.
   lean?: LeanLevel;
+  // Persona of the worktree's chat: a name, "none" or "auto"; absent means auto.
+  persona?: string;
 }
 
 // Focus fires often; skip writes for use newer than this.

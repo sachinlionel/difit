@@ -26,6 +26,7 @@ export interface AgentSessionApi {
   setMode: (mode: AgentPermissionMode) => Promise<void>;
   setModel: (model: string) => Promise<void>;
   setLean: (lean: LeanLevel) => Promise<void>;
+  setPersona: (persona: string) => Promise<void>;
 }
 
 async function callAgent(method: 'POST' | 'PUT', path: string, body?: unknown) {
@@ -117,6 +118,10 @@ export function useAgentSession(): AgentSessionApi {
   );
   const setModel = useCallback((model: string) => callAgent('PUT', 'settings', { model }), []);
   const setLean = useCallback((lean: LeanLevel) => callAgent('PUT', 'settings', { lean }), []);
+  const setPersona = useCallback(
+    (persona: string) => callAgent('PUT', 'settings', { persona }),
+    [],
+  );
 
   return {
     enabled,
@@ -132,5 +137,6 @@ export function useAgentSession(): AgentSessionApi {
     setMode,
     setModel,
     setLean,
+    setPersona,
   };
 }

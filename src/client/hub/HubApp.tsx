@@ -1,4 +1,5 @@
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -9,12 +10,14 @@ import {
   FolderGit2,
   GitPullRequest,
   Moon,
+  Dot,
   History,
   Pin,
   LayoutGrid,
   Loader2,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Square,
   SquarePen,
@@ -377,6 +380,7 @@ export function HubApp() {
           >
             <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
           </button>
+          <RestartHubButton />
         </div>
 
         <div className="space-y-2 border-b border-github-border p-2">
@@ -394,6 +398,22 @@ export function HubApp() {
               openCount={openTodoCount}
               onToggle={todosWindow.toggle}
             />
+            {snapshot?.claudeConfigPath && (
+              <button
+                type="button"
+                onClick={() => select(snapshot.claudeConfigPath ?? '')}
+                className={`flex shrink-0 items-center justify-center rounded border border-github-border px-2.5 transition-colors ${
+                  selected === snapshot.claudeConfigPath
+                    ? 'bg-github-bg-tertiary'
+                    : 'hover:bg-github-bg-tertiary'
+                }`}
+                title="Your Claude setup (~/.claude): read CLAUDE.md, skills, agents and memory, and chat to change them"
+                aria-label="Open your Claude setup"
+                aria-pressed={selected === snapshot.claudeConfigPath}
+              >
+                <ClaudeLogo size={16} />
+              </button>
+            )}
             <button
               type="button"
               // Okta refuses to be iframed (frame-ancestors 'self'), so the closest
@@ -798,12 +818,51 @@ function ThemeSwitch({
   );
 }
 
+// The Claude spark, in Claude's orange.
+function ClaudeLogo({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <g stroke="#D97757" strokeWidth="2.4" strokeLinecap="round">
+        {[0, 30, 60, 90, 120, 150].map((angle) => (
+          <line key={angle} x1="12" y1="3" x2="12" y2="21" transform={`rotate(${angle} 12 12)`} />
+        ))}
+      </g>
+    </svg>
+  );
+}
+
 const PR_STYLES: Record<string, { className: string; label: string }> = {
   OPEN: { className: 'text-github-accent border-github-accent/60', label: 'Open' },
   DRAFT: { className: 'text-github-text-secondary border-github-border', label: 'Draft' },
   MERGED: { className: 'text-github-merged border-github-merged/60', label: 'Merged' },
   CLOSED: { className: 'text-github-danger border-github-danger/60', label: 'Closed' },
 };
+
+const CHECKS_STYLES = {
+  pass: { icon: Check, className: 'text-github-accent', label: 'Checks passed' },
+  fail: { icon: X, className: 'text-github-danger', label: 'Checks failing' },
+  pending: { icon: Dot, className: 'text-github-warning', label: 'Checks running' },
+} as const;
+
+const REVIEW_STYLES = {
+  approved: { className: 'text-github-accent', short: 'approved', label: 'Approved' },
+  changes: { className: 'text-github-danger', short: 'changes', label: 'Changes requested' },
+  required: { className: 'text-github-text-muted', short: 'in review', label: 'Review required' },
+} as const;
+
+// CI and review state of an open PR, shown under its number: "✓ approved".
+function PrStatus({ pr }: { pr: HubPullRequest }) {
+  if (pr.state !== 'OPEN' || (!pr.checks && !pr.review)) return null;
+  const checks = pr.checks && CHECKS_STYLES[pr.checks];
+  const review = pr.review && REVIEW_STYLES[pr.review];
+  const title = [checks?.label, review?.label].filter(Boolean).join(', ');
+  return (
+    <span className="flex items-center gap-0.5 text-[10px] leading-none" title={title}>
+      {checks && <checks.icon size={12} strokeWidth={3} className={checks.className} />}
+      {review && <span className={review.className}>{review.short}</span>}
+    </span>
+  );
+}
 
 // "#82" linking to the PR, colored by its state. A span, since it sits inside the row button.
 function PrBadge({ pr, large = false }: { pr: HubPullRequest; large?: boolean }) {
@@ -827,6 +886,16 @@ function PrBadge({ pr, large = false }: { pr: HubPullRequest; large?: boolean })
         {style?.label ?? ''} PR #{pr.number}
       </span>
       <span>{pr.title}</span>
+      {pr.state === 'OPEN' && (pr.checks || pr.review) && (
+        <span className="text-github-text-muted">
+          {[
+            pr.checks && CHECKS_STYLES[pr.checks].label,
+            pr.review && REVIEW_STYLES[pr.review].label,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+      )}
     </span>
   );
   return (
@@ -892,8 +961,9 @@ function PullRequestRow({ pr, onOpen }: { pr: HubBranchPullRequest; onOpen: () =
             </span>
           </span>
         </span>
-        <span className="flex shrink-0 flex-col items-end">
+        <span className="flex shrink-0 flex-col items-end gap-1">
           <PrBadge pr={pr} large />
+          <PrStatus pr={pr} />
         </span>
       </button>
     </li>
@@ -1013,6 +1083,7 @@ function WorktreeRow({
             </span>
           </span>
           {worktree.pr && <PrBadge pr={worktree.pr} large />}
+          {worktree.pr && <PrStatus pr={worktree.pr} />}
         </span>
       </button>
     </li>
@@ -1161,7 +1232,58 @@ function NotebookButton({
   );
 }
 
-// Asks the chat for a delete-list of the diff, judged against the lean ladder.
+// Rebuilds difit and restarts the hub, then reloads the page once the new hub answers.
+function RestartHubButton() {
+  const [phase, setPhase] = useState<'idle' | 'building' | 'restarting'>('idle');
+  const restart = async () => {
+    if (
+      !window.confirm(
+        'Rebuild difit and restart the hub?\n\nWorktree chats stop and start again when you open them.',
+      )
+    ) {
+      return;
+    }
+    setPhase('building');
+    try {
+      await hubRequest('POST', 'restart');
+    } catch (cause) {
+      setPhase('idle');
+      window.alert(cause instanceof Error ? cause.message : String(cause));
+      return;
+    }
+    setPhase('restarting');
+    // The old hub exits right after answering; wait for the new one.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const up = await fetch('/api/hub/state')
+        .then((response) => response.ok)
+        .catch(() => false);
+      if (up) {
+        window.location.reload();
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    setPhase('idle');
+    window.alert(
+      'The hub did not come back within a minute; see /tmp/difit-hub.log or restart it by hand.',
+    );
+  };
+  return (
+    <button
+      type="button"
+      onClick={() => void restart()}
+      disabled={phase !== 'idle'}
+      className="flex items-center gap-1 rounded p-1 text-[11px] text-github-text-secondary hover:bg-github-bg-tertiary disabled:opacity-60"
+      title="Rebuild difit and restart the hub"
+    >
+      <RotateCcw size={14} className={phase === 'idle' ? '' : 'animate-spin'} />
+      {phase === 'building' ? 'Building…' : phase === 'restarting' ? 'Restarting…' : null}
+    </button>
+  );
+}
+
+// Asks the chat for a delete-list of the diff, judged against the lean ladder, plus security issues.
 function LeanReviewButton({
   worktree,
   chat,
@@ -1187,7 +1309,7 @@ function LeanReviewButton({
           );
         }}
         className="flex items-center gap-1 rounded border border-github-border px-2 py-0.5 text-github-text-secondary hover:bg-github-bg-tertiary disabled:opacity-50"
-        title="Ask this worktree's Claude chat to review the diff and list what can be deleted or replaced"
+        title="Ask this worktree's Claude chat to review the diff: what can be deleted or replaced, and any security issues"
       >
         <Leaf size={12} /> Lean review
       </button>

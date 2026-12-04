@@ -30,9 +30,11 @@ import type {
   AgentState,
   LeanLevel,
 } from '../types/agent.js';
+import { AUTO_PERSONA, NO_PERSONA } from '../types/agent.js';
 import type { CommentImport } from '../types/diff.js';
 
 import { leanAppend } from './lean.js';
+import { listPersonas, personaAppend, type Persona } from './personas.js';
 
 const MAX_LOG_EVENTS = 5000;
 const MAX_TOOL_RESULT_CHARS = 4000;
@@ -53,11 +55,37 @@ const CLASSIFY_PROMPT =
   ' a lookup. Answer "engineering" when it needs real problem solving: debugging, design,' +
   ' a feature across files, performance work, or anything ambiguous or risky.';
 
+// With personas, the same call also names the persona that fits: "engineering kubernetes".
+function classifyPrompt(personas: Persona[]): string {
+  if (personas.length === 0) return CLASSIFY_PROMPT;
+  return (
+    CLASSIFY_PROMPT.replace('exactly one word', 'two words') +
+    ' Then, as the second word, name the persona whose description fits the message best, or' +
+    ` "${NO_PERSONA}" when none fits:\n` +
+    personas.map((persona) => `- ${persona.name}: ${persona.description}`).join('\n')
+  );
+}
+
+export interface FirstMessageRoute {
+  route: 'routine' | 'engineering';
+  persona: string;
+}
+
+export function parseRoute(answer: string, personas: Persona[]): FirstMessageRoute {
+  const words = answer.toLowerCase().split(/[^a-z0-9_-]+/);
+  const persona = personas.find((candidate) => words.includes(candidate.name.toLowerCase()));
+  return {
+    route: words.includes('routine') ? 'routine' : 'engineering',
+    persona: persona?.name ?? NO_PERSONA,
+  };
+}
+
 async function classifyFirstMessage(
   text: string,
   queryFn: typeof query,
   cwd: string,
-): Promise<'routine' | 'engineering'> {
+  personas: Persona[],
+): Promise<FirstMessageRoute> {
   const request = queryFn({
     prompt: text.slice(0, 2000),
     options: {
@@ -66,7 +94,7 @@ async function classifyFirstMessage(
       maxTurns: 1,
       allowedTools: [],
       permissionMode: 'default',
-      systemPrompt: CLASSIFY_PROMPT,
+      systemPrompt: classifyPrompt(personas),
     },
   });
   const timer = setTimeout(
@@ -80,7 +108,7 @@ async function classifyFirstMessage(
         answer = message.subtype === 'success' ? message.result : '';
       }
     }
-    return answer.toLowerCase().includes('routine') ? 'routine' : 'engineering';
+    return parseRoute(answer, personas);
   } finally {
     clearTimeout(timer);
   }
@@ -105,7 +133,13 @@ export interface AgentSessionOptions {
   fork?: boolean;
   permissionMode?: AgentPermissionMode;
   lean?: LeanLevel;
+  // A persona name, NO_PERSONA (the default), or AUTO_PERSONA (picked with the model from the
+  // first message).
+  persona?: string;
+  // Called when "auto" settles on a persona, so the hub can remember it for the worktree.
+  onPersonaPicked?: (persona: string) => void;
   // Injected in tests.
+  listPersonasFn?: () => Promise<Persona[]>;
   queryFn?: typeof query;
   getSessionMessagesFn?: typeof getSessionMessages;
 }
@@ -311,10 +345,14 @@ export class AgentSession {
   private lean: LeanLevel;
   // The level the running query's system prompt was built with.
   private appliedLean: LeanLevel;
+  private persona: string;
+  private appliedPersona: string;
+  private personas: Persona[] = [];
+  private readonly personasLoaded: Promise<void>;
   private tokens: number | undefined;
   private compacted = false;
   private notebooksAppend = '';
-  private routing: Promise<string> | undefined;
+  private routing: Promise<FirstMessageRoute> | undefined;
   private sessionId: string | undefined;
   private forkPending: boolean;
   private replaying = false;
@@ -326,10 +364,19 @@ export class AgentSession {
     this.model = options.model;
     this.lean = options.lean ?? 'off';
     this.appliedLean = this.lean;
+    this.persona = options.persona ?? NO_PERSONA;
+    this.appliedPersona = this.persona;
     this.sessionId = options.resume;
     this.forkPending = Boolean(options.resume && options.fork);
     // A resumed session already has its model; "auto" only routes fresh chats.
     if (this.model === AUTO_MODEL && this.sessionId) this.model = undefined;
+    if (this.persona === AUTO_PERSONA && this.sessionId) this.persona = NO_PERSONA;
+    this.personasLoaded = (options.listPersonasFn ?? listPersonas)()
+      .then((personas) => {
+        this.personas = personas;
+        this.emitStatus();
+      })
+      .catch(() => undefined);
     // Usually resolved long before the first message starts the query.
     void notebooksPrompt(options.cwd)
       .then((text) => {
@@ -393,8 +440,10 @@ export class AgentSession {
       this.lastDiffContext = diffContext;
     }
 
-    // The system prompt is fixed per query: a new lean level restarts it (same session) between turns.
-    if (this.queue && this.state === 'idle' && this.appliedLean !== this.lean) this.stop();
+    // The system prompt is fixed per query: a new lean level or persona restarts it (same session)
+    // between turns.
+    const promptChanged = this.appliedLean !== this.lean || this.appliedPersona !== this.persona;
+    if (this.queue && this.state === 'idle' && promptChanged) this.stop();
 
     this.emit({ type: 'user', text: trimmed, ...(images?.length ? { images } : {}) });
     this.setState('running');
@@ -419,19 +468,25 @@ export class AgentSession {
       parent_tool_use_id: null,
     } as SDKUserMessage;
 
-    if (this.model === AUTO_MODEL && !this.queue && !this.sessionId) {
+    const routes = this.model === AUTO_MODEL || this.persona === AUTO_PERSONA;
+    if (routes && !this.queue && !this.sessionId) {
       // Route the fresh chat by its first message; messages sent meanwhile queue behind it.
-      this.routing ??= this.pickModel(trimmed);
-      void this.routing.then((model) => {
+      this.routing ??= this.route(trimmed);
+      void this.routing.then(({ route, persona }) => {
         if (this.model === AUTO_MODEL) {
-          this.model = model;
-          this.emitStatus();
+          this.model = route === 'routine' ? ROUTINE_MODEL : ENGINEERING_MODEL;
         }
+        if (this.persona === AUTO_PERSONA) {
+          this.persona = persona;
+          this.options.onPersonaPicked?.(persona);
+        }
+        this.emitStatus();
         this.startAndPush(message);
       });
       return;
     }
     if (this.model === AUTO_MODEL) this.model = undefined;
+    if (this.persona === AUTO_PERSONA) this.persona = NO_PERSONA;
     this.startAndPush(message);
   }
 
@@ -442,16 +497,22 @@ export class AgentSession {
     this.queue?.push(message);
   }
 
-  private async pickModel(text: string): Promise<string> {
+  private async route(text: string): Promise<FirstMessageRoute> {
+    await this.personasLoaded;
+    const personas = this.persona === AUTO_PERSONA ? this.personas : [];
+    // Nothing to decide: a set model and no personas to choose from.
+    if (this.model !== AUTO_MODEL && personas.length === 0) {
+      return { route: 'engineering', persona: NO_PERSONA };
+    }
     try {
-      const answer = await classifyFirstMessage(
+      return await classifyFirstMessage(
         text,
         this.options.queryFn ?? query,
         this.options.cwd,
+        personas,
       );
-      return answer === 'routine' ? ROUTINE_MODEL : ENGINEERING_MODEL;
     } catch {
-      return ENGINEERING_MODEL;
+      return { route: 'engineering', persona: NO_PERSONA };
     }
   }
 
@@ -520,6 +581,17 @@ export class AgentSession {
 
   setLean(lean: LeanLevel) {
     this.lean = lean;
+    this.emitStatus();
+  }
+
+  async setPersona(persona: string) {
+    await this.personasLoaded;
+    const known =
+      persona === AUTO_PERSONA ||
+      persona === NO_PERSONA ||
+      this.personas.some((candidate) => candidate.name === persona);
+    if (!known) throw new Error(`Unknown persona: ${persona}`);
+    this.persona = persona;
     this.emitStatus();
   }
 
@@ -602,6 +674,8 @@ export class AgentSession {
     });
 
     this.appliedLean = this.lean;
+    this.appliedPersona = this.persona;
+    const persona = this.personas.find((candidate) => candidate.name === this.persona);
     const queryFn = this.options.queryFn ?? query;
     const activeQuery = queryFn({
       prompt: queue,
@@ -617,7 +691,11 @@ export class AgentSession {
         systemPrompt: {
           type: 'preset',
           preset: 'claude_code',
-          append: SYSTEM_PROMPT_APPEND + this.notebooksAppend + leanAppend(this.lean),
+          append:
+            SYSTEM_PROMPT_APPEND +
+            this.notebooksAppend +
+            leanAppend(this.lean) +
+            personaAppend(persona),
         },
         mcpServers: { difit: difitServer },
         canUseTool: this.canUseTool,
@@ -809,6 +887,8 @@ export class AgentSession {
       state: this.state,
       mode: this.mode,
       lean: this.lean,
+      persona: this.persona,
+      personas: this.personas.map(({ name, description }) => ({ name, description })),
       cwd: this.options.cwd,
       ...(this.model ? { model: this.model } : {}),
       ...(this.sessionId ? { sessionId: this.sessionId } : {}),

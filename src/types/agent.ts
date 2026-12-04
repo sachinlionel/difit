@@ -9,6 +9,15 @@ export type LeanLevel = 'off' | 'lite' | 'full';
 export const LEAN_LEVELS: readonly LeanLevel[] = ['off', 'lite', 'full'];
 export const NEXT_LEAN: Record<LeanLevel, LeanLevel> = { off: 'lite', lite: 'full', full: 'off' };
 
+// A persona appended to the chat's system prompt (see src/server/personas.ts). The chat's setting
+// is a persona name, "none", or "auto" (picked from the first message, like the model).
+export const AUTO_PERSONA = 'auto';
+export const NO_PERSONA = 'none';
+export interface AgentPersona {
+  name: string;
+  description: string;
+}
+
 interface AgentQuestionOption {
   label: string;
   description?: string;
@@ -43,6 +52,8 @@ export type AgentEventBody =
       state: AgentState;
       mode: AgentPermissionMode;
       lean: LeanLevel;
+      persona: string;
+      personas: AgentPersona[];
       model?: string;
       sessionId?: string;
       cwd: string;

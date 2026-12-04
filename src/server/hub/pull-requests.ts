@@ -1,7 +1,13 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 
-import type { HubBranchPullRequest, HubPullRequest, HubRepo } from '../../types/hub.js';
+import type {
+  HubBranchPullRequest,
+  HubPrChecksState,
+  HubPrReviewState,
+  HubPullRequest,
+  HubRepo,
+} from '../../types/hub.js';
 
 const run = promisify(execFile);
 
@@ -9,6 +15,82 @@ interface GhPullRequest extends HubPullRequest {
   headRefName: string;
   updatedAt: string;
   author?: { login?: string };
+}
+
+// One statusCheckRollup node: a CheckRun (status, conclusion) or a StatusContext (state).
+export interface GhCheck {
+  status?: string;
+  conclusion?: string;
+  state?: string;
+}
+
+const FAILED = new Set([
+  'FAILURE',
+  'ERROR',
+  'CANCELLED',
+  'TIMED_OUT',
+  'ACTION_REQUIRED',
+  'STARTUP_FAILURE',
+]);
+
+// Any failed check fails the PR; otherwise any unfinished one keeps it pending.
+export function summarizeChecks(checks: GhCheck[] | undefined): HubPrChecksState | undefined {
+  if (!checks?.length) return undefined;
+  const results = checks.map((check) =>
+    (
+      check.conclusion ||
+      check.state ||
+      (check.status === 'COMPLETED' ? 'SUCCESS' : 'PENDING')
+    ).toUpperCase(),
+  );
+  if (results.some((result) => FAILED.has(result))) return 'fail';
+  if (results.some((result) => result === 'PENDING' || result === 'EXPECTED')) return 'pending';
+  return 'pass';
+}
+
+const REVIEW: Record<string, HubPrReviewState> = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'changes',
+  REVIEW_REQUIRED: 'required',
+};
+
+// CI and review status for open PRs. Asked for separately, since statusCheckRollup on
+// all 300 PRs makes the list call slow; a failure here just leaves the status off.
+async function fetchOpenStatus(
+  fullName: string,
+): Promise<Map<number, Pick<HubPullRequest, 'checks' | 'review'>>> {
+  const status = new Map<number, Pick<HubPullRequest, 'checks' | 'review'>>();
+  try {
+    const { stdout } = await run(
+      'gh',
+      [
+        'pr',
+        'list',
+        '--repo',
+        fullName,
+        '--state',
+        'open',
+        '--limit',
+        '100',
+        '--json',
+        'number,reviewDecision,statusCheckRollup',
+      ],
+      { maxBuffer: 32 * 1024 * 1024 },
+    );
+    const pulls = JSON.parse(stdout) as {
+      number: number;
+      reviewDecision?: string;
+      statusCheckRollup?: GhCheck[];
+    }[];
+    for (const pull of pulls) {
+      const checks = summarizeChecks(pull.statusCheckRollup);
+      const review = REVIEW[pull.reviewDecision ?? ''];
+      status.set(pull.number, { ...(checks ? { checks } : {}), ...(review ? { review } : {}) });
+    }
+  } catch {
+    // Leave the badges without status.
+  }
+  return status;
 }
 
 export interface RepoPullRequests {
@@ -33,6 +115,7 @@ export function pickPullRequests(pulls: GhPullRequest[]): Record<string, HubPull
   const result: Record<string, HubPullRequest> = {};
   for (const [branch, pull] of Object.entries(byBranch)) {
     const { number, url, title, state, isDraft, mergedAt, headRefOid, baseRefName } = pull;
+    const { checks, review } = pull;
     result[branch] = {
       number,
       url,
@@ -42,6 +125,8 @@ export function pickPullRequests(pulls: GhPullRequest[]): Record<string, HubPull
       ...(mergedAt ? { mergedAt } : {}),
       ...(headRefOid ? { headRefOid } : {}),
       ...(baseRefName ? { baseRefName } : {}),
+      ...(checks ? { checks } : {}),
+      ...(review ? { review } : {}),
     };
   }
   return result;
@@ -51,6 +136,7 @@ async function fetchPullRequests(
   fullName: string,
   author: string | undefined,
 ): Promise<RepoPullRequests> {
+  const statusRequest = fetchOpenStatus(fullName);
   const { stdout } = await run(
     'gh',
     [
@@ -67,7 +153,11 @@ async function fetchPullRequests(
     ],
     { maxBuffer: 32 * 1024 * 1024 },
   );
-  const pulls = JSON.parse(stdout) as GhPullRequest[];
+  const status = await statusRequest;
+  const pulls = (JSON.parse(stdout) as GhPullRequest[]).map((pull) => ({
+    ...pull,
+    ...(pull.state === 'OPEN' ? status.get(pull.number) : undefined),
+  }));
   const openByAuthor = pulls
     .filter(
       (pull) =>
@@ -76,13 +166,15 @@ async function fetchPullRequests(
         pull.author?.login?.toLowerCase() === author.toLowerCase(),
     )
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .map(({ number, url, title, state, isDraft, headRefName }) => ({
+    .map(({ number, url, title, state, isDraft, headRefName, checks, review }) => ({
       number,
       url,
       title,
       state,
       isDraft,
       branch: headRefName,
+      ...(checks ? { checks } : {}),
+      ...(review ? { review } : {}),
     }));
   return { byBranch: pickPullRequests(pulls), openByAuthor };
 }

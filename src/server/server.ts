@@ -82,20 +82,24 @@ export interface AgentServerOptions {
   fork?: boolean;
   permissionMode?: AgentPermissionMode;
   lean?: LeanLevel;
+  persona?: string;
 }
 
-// Tells the hub (when this chat runs under it) to remember the level for the worktree.
-async function rememberLean(path: string, level: LeanLevel): Promise<void> {
+// Tells the hub (when this chat runs under it) to remember a chat setting for the worktree.
+async function rememberInHub(
+  route: 'lean' | 'persona',
+  body: { path: string; level?: LeanLevel; persona?: string },
+): Promise<void> {
   const hubUrl = process.env.DIFIT_HUB_URL;
   if (!hubUrl) return;
   try {
-    await fetch(`${hubUrl}/api/hub/lean`, {
+    await fetch(`${hubUrl}/api/hub/${route}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, level }),
+      body: JSON.stringify(body),
     });
   } catch {
-    // The hub is gone; the level still applies to this chat.
+    // The hub is gone; the setting still applies to this chat.
   }
 }
 
@@ -1096,6 +1100,8 @@ export async function startServer(
     ? new AgentSession({
         cwd: repositoryPath,
         ...options.agent,
+        onPersonaPicked: (persona) =>
+          void rememberInHub('persona', { path: repositoryPath, persona }),
         addComments: (imports) => {
           const session = getOrCreateCommentSession(currentCommentSelection);
           const merged = mergeCommentImports(session.threads, normalizeCommentImports(imports));
@@ -1222,7 +1228,12 @@ export async function startServer(
           throw new Error(`Unknown lean level: ${String(body.lean)}`);
         }
         session.setLean(body.lean as LeanLevel);
-        void rememberLean(repositoryPath, body.lean as LeanLevel);
+        void rememberInHub('lean', { path: repositoryPath, level: body.lean as LeanLevel });
+      }
+      if (body.persona !== undefined) {
+        if (typeof body.persona !== 'string') throw new Error('persona must be a string');
+        await session.setPersona(body.persona);
+        void rememberInHub('persona', { path: repositoryPath, persona: body.persona });
       }
       if (body.model !== undefined) {
         await session.setModel(

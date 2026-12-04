@@ -1,4 +1,4 @@
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { existsSync, mkdirSync, realpathSync } from 'fs';
 import { homedir } from 'os';
 import { join, resolve } from 'path';
@@ -155,6 +155,15 @@ export function createHubCommand(): Command {
           owners,
           scratchRoot: scratch,
           cleanupAfterDays: options.cleanupAfterDays,
+          // The hub's restart button: the same command again, detached, writing where this one
+          // writes, started once this one has let go of its port.
+          onRestart: () => {
+            hub.close();
+            const args = [...process.execArgv, ...process.argv.slice(1)];
+            if (!args.includes('--no-open')) args.push('--no-open');
+            spawn(process.execPath, args, { detached: true, stdio: 'inherit' }).unref();
+            process.exit(0);
+          },
         });
         console.log(`\n🗂️  difit hub on ${hub.url}`);
         console.log(

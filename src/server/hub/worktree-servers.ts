@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import type { AgentEvent } from '../../types/agent.js';
 import type { HubChat } from '../../types/hub.js';
 
+import { claudeConfigRepo, EMPTY_TREE } from './claude-config.js';
 import type { HubStore } from './hub-store.js';
 import { fetchPrDiffComments, type DifitStartupComment } from './pr-view.js';
 import { git } from './repos.js';
@@ -95,11 +96,13 @@ export class WorktreeServers {
     const base = (await refExists(path, `origin/${baseBranch}`))
       ? `origin/${baseBranch}`
       : undefined;
+    // The Claude config repo reads as whole files: the working tree against the empty tree.
+    const configRepo = path === claudeConfigRepo();
     const prComments = await prCommentsPromise;
     const args = [
       CLI_PATH,
       '.',
-      ...(base ? [base, '--merge-base'] : []),
+      ...(configRepo ? [EMPTY_TREE] : base ? [base, '--merge-base'] : []),
       ...prComments.flatMap((comment) => ['--comment', JSON.stringify(comment)]),
       '--include-untracked',
       '--port',
@@ -118,6 +121,7 @@ export class WorktreeServers {
     const env: NodeJS.ProcessEnv = { ...process.env, DIFIT_CLAUDE: '1' };
     if (this.hubUrl) env.DIFIT_HUB_URL = this.hubUrl;
     if (stored.lean) env.DIFIT_LEAN = stored.lean;
+    if (stored.persona) env.DIFIT_PERSONA = stored.persona;
     delete env.NODE_ENV;
     const child = spawn(process.execPath, args, {
       cwd: path,

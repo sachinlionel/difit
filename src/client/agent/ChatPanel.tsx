@@ -715,6 +715,30 @@ export function ChatPanel({
         >
           <Leaf size={12} /> {view.lean}
         </button>
+        {view.personas.length > 0 && (
+          <select
+            value={view.persona}
+            onChange={(event) => void agent.setPersona(event.target.value)}
+            className={`max-w-28 shrink-0 truncate rounded border-none bg-transparent px-1 text-xs hover:bg-github-bg-tertiary ${
+              view.persona === 'none' ? 'text-github-text-muted' : 'text-github-accent'
+            }`}
+            title={`Persona: ${
+              view.personas.find((persona) => persona.name === view.persona)?.description ??
+              (view.persona === 'auto'
+                ? 'picked from your first message, like the model'
+                : 'none, plain Claude Code')
+            }. Applies from the next message.`}
+            aria-label="Persona"
+          >
+            <option value="auto">auto persona</option>
+            <option value="none">no persona</option>
+            {view.personas.map((persona) => (
+              <option key={persona.name} value={persona.name}>
+                {persona.name}
+              </option>
+            ))}
+          </select>
+        )}
         {view.tokens !== undefined && (
           <span
             className="shrink-0 text-xs text-github-text-muted tabular-nums"

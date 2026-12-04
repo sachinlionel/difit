@@ -12,7 +12,13 @@ export interface HubPullRequest {
   headRefOid?: string;
   // The branch the PR merges into.
   baseRefName?: string;
+  // Open PRs only: CI across all checks, and where review stands.
+  checks?: HubPrChecksState;
+  review?: HubPrReviewState;
 }
+
+export type HubPrChecksState = 'pass' | 'fail' | 'pending';
+export type HubPrReviewState = 'approved' | 'changes' | 'required';
 
 // A pull request of yours whose branch is not checked out in any worktree yet.
 export interface HubBranchPullRequest extends HubPullRequest {
@@ -65,6 +71,8 @@ export interface HubChat {
 export interface HubSnapshot {
   repos: HubRepo[];
   chats: Record<string, HubChat>;
+  // ~/.claude when it is a git repo; the Claude button opens it.
+  claudeConfigPath?: string;
 }
 
 export type HubEvent =
@@ -96,6 +104,8 @@ export interface HubNewTaskRequest {
   newProject?: string;
   task: string;
   branch?: string;
+  // A persona name, "none", or "auto" (the default: picked from the task, like the model).
+  persona?: string;
 }
 
 export interface HubCleanupEntry {
@@ -120,6 +130,8 @@ export interface HubWorktreeDeleteCheck {
   canDelete: boolean;
   // Set when it cannot be deleted: what would be lost.
   reason?: string;
+  // It can still be deleted on purpose, giving up that work.
+  canForce?: boolean;
 }
 
 export interface HubWorktreeDeleteResult {

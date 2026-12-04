@@ -34,4 +34,13 @@ export function leanAppend(level: LeanLevel): string {
 
 export const LEAN_REVIEW_PROMPT = `Lean review: read the current diff (and the code around it), then check it against this ladder, stopping at the first rung that holds for each change:
 ${LADDER}
-Reply with a delete-list only, one line per item: file:line, what to remove or replace, which rung applies. Do not touch validation, error handling, security or accessibility. If nothing can go, say so. Do not edit any files.`;
+Then check the same diff for security, looking only at what it adds or changes:
+- Untrusted input (request bodies, query strings, file names, branch names, model output) reaching a shell, SQL, file path, URL fetch, HTML or eval without validation or escaping.
+- Secrets or tokens committed, logged, or sent to the client.
+- New endpoints or actions without the auth, origin or ownership checks their neighbours have; servers bound wider than localhost; permissive CORS.
+- Destructive operations (delete, force, overwrite) without a confirm or guard.
+- New dependencies: needed, maintained, from the expected publisher.
+Reply with two lists, one line per item:
+Delete: file:line, what to remove or replace, which rung applies. Do not touch validation, error handling, security or accessibility. Do not flag settings that only spell out a default (in config, manifests, Terraform or code); they are kept on purpose so readers see the value.
+Security: file:line, the risk in a few words, the fix. Only real, reachable issues; no generic advice.
+Write "none" under a list with nothing in it. Do not edit any files.`;

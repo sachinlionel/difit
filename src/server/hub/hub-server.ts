@@ -28,6 +28,7 @@ import {
 } from '../user-config.js';
 import { localOnlyGuard } from '../local-guard.js';
 import { LEAN_REVIEW_PROMPT } from '../lean.js';
+import { listPersonas } from '../personas.js';
 
 import {
   DEFAULT_DOCKER_AFTER_DAYS,
@@ -44,6 +45,7 @@ import { EmbeddedJupyter, jupyterUrl, listNotebooks, notebooksRoot } from './not
 import { fetchPrView, mergePr, updatePrBranch } from './pr-view.js';
 import { fetchReviews, pullRequestBranch } from './reviews.js';
 import { applyCleanup, DEFAULT_CLEANUP_AFTER_DAYS, planCleanup } from './cleanup.js';
+import { claudeConfigRepo } from './claude-config.js';
 import { checkWorktreeDelete, deleteWorktree } from './delete-worktree.js';
 import {
   fetchAllPullRequests,
@@ -70,6 +72,8 @@ const REVIEWS_TTL_MS = 5 * 60_000;
 // "Check again" faster than this reuses the last answer: GitHub allows 30 searches a minute.
 const REVIEWS_MIN_REFRESH_MS = 60_000;
 const CLIENT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'client');
+// The difit checkout this hub runs from (dist/server/hub or src/server/hub, three levels up).
+const SOURCE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 export interface HubOptions {
   port: number;
@@ -80,6 +84,8 @@ export interface HubOptions {
   scratchRoot?: string;
   // Default for "idle this many days"; the Automation tab can change it and turn daily cleanup on.
   cleanupAfterDays?: number;
+  // Replaces the running hub with a fresh process; set by the CLI.
+  onRestart?: () => void;
 }
 
 export interface StartedHub {
@@ -104,19 +110,23 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
   // repo path -> head branch -> PR, filled in the background so GitHub never delays the list.
   let pullRequests = new Map<string, RepoPullRequests>();
   const githubLogin = fetchGithubLogin();
-  const snapshot = (): HubSnapshot => ({
-    repos: repos.map((repo) => {
-      const withPrs = withPullRequests(repo, pullRequests.get(repo.path));
-      return {
-        ...withPrs,
-        worktrees: withPrs.worktrees.map((worktree) => {
-          const lastUsed = store.get(worktree.path).lastUsed;
-          return lastUsed === undefined ? worktree : { ...worktree, lastUsed };
-        }),
-      };
-    }),
-    chats: servers.chats(),
-  });
+  const snapshot = (): HubSnapshot => {
+    const claudeConfigPath = claudeConfigRepo();
+    return {
+      repos: repos.map((repo) => {
+        const withPrs = withPullRequests(repo, pullRequests.get(repo.path));
+        return {
+          ...withPrs,
+          worktrees: withPrs.worktrees.map((worktree) => {
+            const lastUsed = store.get(worktree.path).lastUsed;
+            return lastUsed === undefined ? worktree : { ...worktree, lastUsed };
+          }),
+        };
+      }),
+      chats: servers.chats(),
+      ...(claudeConfigPath ? { claudeConfigPath } : {}),
+    };
+  };
   let pullRequestsLoaded: Promise<void> = Promise.resolve();
   const loadPullRequests = () => {
     pullRequestsLoaded = (async () => {
@@ -181,7 +191,12 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
     return result;
   };
   const refresh = async () => {
-    const discovered = await discoverRepos(options.roots, options.owners);
+    const configRepo = claudeConfigRepo();
+    const discovered = await discoverRepos(
+      options.roots,
+      options.owners,
+      configRepo ? [configRepo] : [],
+    );
     repos = options.scratchRoot
       ? discovered.map((repo) =>
           repo.path.startsWith(`${options.scratchRoot}/`) ? { ...repo, scratch: true } : repo,
@@ -265,12 +280,16 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
       snapshot().repos.find((candidate) => candidate.path === worktree.repo.path) ?? worktree.repo;
     const check = await checkWorktreeDelete(repo, worktree.path);
     const chatState = servers.chat(worktree.path).state;
-    if (check.canDelete && (chatState === 'running' || chatState === 'waiting')) {
+    if (
+      (check.canDelete || check.canForce) &&
+      (chatState === 'running' || chatState === 'waiting')
+    ) {
       return {
         repo,
         check: {
           ...check,
           canDelete: false,
+          canForce: false,
           reason: 'Claude is still working in this chat; wait for it or stop it first',
         },
       };
@@ -312,6 +331,38 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
       clients.delete(res);
     });
   });
+
+  // Rebuilds difit when the hub runs from a source checkout, then restarts the hub. A failed
+  // build leaves the running hub alone and reports the last lines of its output.
+  let restarting = false;
+  app.post(
+    '/api/hub/restart',
+    handle(async () => {
+      const onRestart = options.onRestart;
+      if (!onRestart)
+        throw new Error('This hub was not started from the CLI, so it cannot restart');
+      if (restarting) throw new Error('The hub is already rebuilding');
+      restarting = true;
+      const fromSource =
+        existsSync(join(SOURCE_DIR, 'src')) && existsSync(join(SOURCE_DIR, 'package.json'));
+      try {
+        if (fromSource) {
+          await run('pnpm', ['build'], { cwd: SOURCE_DIR, maxBuffer: 64 * 1024 * 1024 });
+        }
+      } catch (error) {
+        restarting = false;
+        const { stdout, stderr } = error as { stdout?: string; stderr?: string };
+        const output = `${stdout ?? ''}\n${stderr ?? ''}`.trim() || String(error);
+        throw new Error(
+          `Build failed; the hub keeps running.\n${output.split('\n').slice(-15).join('\n')}`,
+          { cause: error },
+        );
+      }
+      // Give the response time to reach the browser before the process goes.
+      setTimeout(onRestart, 200);
+      return { built: fromSource };
+    }),
+  );
 
   app.post(
     '/api/hub/refresh',
@@ -358,20 +409,24 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
     handle(async (req) => (await checkDelete(req.query.path)).check),
   );
 
-  // Never forced: refuses anything that would lose work. The Claude session transcript is kept,
-  // so it can still be resumed from a terminal.
+  // Refuses anything that would lose work unless `force` is set and the check allows it (never
+  // the main checkout or a busy chat). The Claude session transcript is kept, so it can still be
+  // resumed from a terminal.
   app.post(
     '/api/hub/worktrees/delete',
     handle(async (req) => {
-      const body = req.body as { path?: unknown; deleteBranch?: unknown };
+      const body = req.body as { path?: unknown; deleteBranch?: unknown; force?: unknown };
       const { repo, check } = await checkDelete(body.path);
-      if (!check.canDelete) throw new Error(check.reason ?? 'This worktree cannot be deleted');
+      const force = body.force === true && check.canForce === true;
+      if (!check.canDelete && !force)
+        throw new Error(check.reason ?? 'This worktree cannot be deleted');
       if (deleting.has(check.path)) throw new Error('This worktree is already being deleted');
       deleting.add(check.path);
       try {
         await servers.stop(check.path);
         const result = await deleteWorktree(repo, check.path, {
           deleteBranch: body.deleteBranch === true,
+          force,
         });
         store.remove(check.path);
         console.log(
@@ -415,7 +470,11 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
         repoPath,
         requested ?? (await suggestBranchName(task)),
       );
-      store.update(created.path, { task });
+      const persona =
+        typeof body.persona === 'string' && /^[a-z0-9][a-z0-9_-]*$/i.test(body.persona)
+          ? body.persona
+          : undefined;
+      store.update(created.path, { task, ...(persona ? { persona } : {}) });
       await refresh();
       servers.focus(created.path);
       const chat = await servers.start(created.path, {
@@ -628,6 +687,28 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
       store.update(path, { lean: body.level as LeanLevel });
       return Promise.resolve({ ok: true });
     }),
+  );
+
+  // Persona of a worktree's chat, remembered like the lean level.
+  app.put(
+    '/api/hub/persona',
+    handle((req) => {
+      const body = req.body as { path?: unknown; persona?: unknown };
+      const { path } = requireWorktree(body.path);
+      if (typeof body.persona !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(body.persona)) {
+        throw new Error('Unknown persona');
+      }
+      store.update(path, { persona: body.persona });
+      return Promise.resolve({ ok: true });
+    }),
+  );
+
+  // The personas a chat can take on, for the New task picker.
+  app.get(
+    '/api/hub/personas',
+    handle(async () =>
+      (await listPersonas()).map(({ name, description }) => ({ name, description })),
+    ),
   );
 
   // Asks the worktree's chat to review its diff against the lean ladder.

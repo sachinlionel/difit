@@ -18,6 +18,9 @@ export function DeleteWorktreeMenu({
   const [error, setError] = useState<string | null>(null);
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Ticked to give up the unsaved work the check found.
+  const [force, setForce] = useState(false);
+  const allowed = !!check && (check.canDelete || (!!check.canForce && force));
 
   useEffect(() => {
     hubRequest<HubWorktreeDeleteCheck>(
@@ -42,6 +45,7 @@ export function DeleteWorktreeMenu({
         await hubRequest<HubWorktreeDeleteResult>('POST', 'worktrees/delete', {
           path,
           deleteBranch,
+          force,
         }),
       );
     } catch (cause) {
@@ -68,13 +72,27 @@ export function DeleteWorktreeMenu({
             <Loader2 size={12} className="animate-spin" /> Checking for unsaved work…
           </div>
         )}
-        {check?.canDelete && (
+        {check && !check.canDelete && (
+          <p className="mb-2 text-github-danger">{check.reason ?? 'It cannot be deleted.'}</p>
+        )}
+        {check?.canForce && (
+          <label className="mb-2 flex items-center gap-2 font-semibold text-github-danger">
+            <input
+              type="checkbox"
+              checked={force}
+              disabled={deleting}
+              onChange={(event) => setForce(event.target.checked)}
+            />
+            Delete anyway and lose that work
+          </label>
+        )}
+        {allowed && (
           <>
             <p className="mb-2 text-github-text-muted">
               Its diff and chat are stopped and the folder is removed with git worktree remove. The
               Claude session stays resumable from a terminal.
             </p>
-            {check.branch && (
+            {check?.branch && (
               <label className="mb-2 flex items-center gap-2 text-github-text-secondary">
                 <input
                   type="checkbox"
@@ -82,14 +100,11 @@ export function DeleteWorktreeMenu({
                   disabled={deleting}
                   onChange={(event) => setDeleteBranch(event.target.checked)}
                 />
-                Also delete branch <span className="font-mono">{check.branch}</span> (only if
-                merged)
+                Also delete branch <span className="font-mono">{check?.branch}</span>
+                {force ? ' (even unmerged)' : ' (only if merged)'}
               </label>
             )}
           </>
-        )}
-        {check && !check.canDelete && (
-          <p className="mb-2 text-github-danger">{check.reason ?? 'It cannot be deleted.'}</p>
         )}
         {error && <p className="mb-2 whitespace-pre-wrap text-github-danger">{error}</p>}
         <div className="flex justify-end gap-2">
@@ -104,11 +119,11 @@ export function DeleteWorktreeMenu({
           <button
             type="button"
             onClick={() => void remove()}
-            disabled={deleting || !check?.canDelete}
+            disabled={deleting || !allowed}
             className="flex items-center gap-1 rounded bg-github-danger px-3 py-1 font-medium text-white hover:opacity-90 disabled:opacity-40"
           >
             {deleting ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
-            Delete worktree
+            {force ? 'Delete anyway' : 'Delete worktree'}
           </button>
         </div>
       </div>

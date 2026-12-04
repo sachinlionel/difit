@@ -93,11 +93,16 @@ export async function inspectRepo(path: string): Promise<HubRepo | undefined> {
 // Git checkouts directly under each root whose GitHub owner is one of `owners`,
 // plus local-only repos (no GitHub remote). Clones of other people's GitHub
 // repos stay hidden.
-export async function discoverRepos(roots: string[], owners: string[]): Promise<HubRepo[]> {
+// `extra`: repos listed by path, outside the roots (e.g. ~/.claude).
+export async function discoverRepos(
+  roots: string[],
+  owners: string[],
+  extra: string[] = [],
+): Promise<HubRepo[]> {
   const wanted = new Set(owners.map((owner) => owner.toLowerCase()));
   // "*" lists repos from any owner, third-party clones included.
   const anyOwner = wanted.has('*');
-  const candidates: string[] = [];
+  const candidates: string[] = [...extra];
   for (const root of roots) {
     let entries: string[];
     try {

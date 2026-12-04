@@ -1,6 +1,7 @@
 import { Loader2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import type { AgentPersona } from '../../types/agent';
 import type { HubGitHubRepo, HubRepo } from '../../types/hub';
 
 import { hubRequest } from './hubApi';
@@ -24,6 +25,14 @@ export function NewTaskDialog({
   const [cloneMode, setCloneMode] = useState(false);
   const [projectMode, setProjectMode] = useState(false);
   const [projectName, setProjectName] = useState('');
+  const [persona, setPersona] = useState('auto');
+  const [personas, setPersonas] = useState<AgentPersona[]>([]);
+
+  useEffect(() => {
+    hubRequest<AgentPersona[]>('GET', 'personas')
+      .then(setPersonas)
+      .catch(() => setPersonas([]));
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && !busy && onClose();
@@ -45,6 +54,7 @@ export function NewTaskDialog({
         ...(projectMode ? { newProject: projectName.trim() } : { repoPath }),
         task,
         ...(branch.trim() ? { branch: branch.trim() } : {}),
+        persona,
       });
       onCreated(created.path);
     } catch (cause) {
@@ -162,6 +172,28 @@ export function NewTaskDialog({
             className="w-full rounded border border-github-border bg-github-bg-primary px-2 py-1.5 font-mono text-sm"
           />
         </label>
+
+        {personas.length > 0 && (
+          <label className="block space-y-1">
+            <span className="text-xs text-github-text-secondary">
+              Persona <span className="text-github-text-muted">(auto picks from the task)</span>
+            </span>
+            <select
+              value={persona}
+              onChange={(e) => setPersona(e.target.value)}
+              className="w-full rounded border border-github-border bg-github-bg-primary px-2 py-1.5 text-sm"
+              title={personas.find((candidate) => candidate.name === persona)?.description ?? ''}
+            >
+              <option value="auto">Auto</option>
+              <option value="none">None</option>
+              {personas.map((candidate) => (
+                <option key={candidate.name} value={candidate.name}>
+                  {candidate.name}: {candidate.description.split('. ')[0]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <p className="text-xs text-github-text-muted">
           {projectMode ? (
