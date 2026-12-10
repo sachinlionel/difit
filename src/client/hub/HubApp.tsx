@@ -324,17 +324,19 @@ export function HubApp() {
       );
   }, [snapshot, query]);
 
-  // Pinned worktrees resolved against the snapshot, keeping pin order; a pin whose
+  // Pinned worktrees resolved against the snapshot, most recently used first; a pin whose
   // worktree no longer exists is simply not shown (and dropped for good on delete).
   const pinnedRows = useMemo(() => {
     if (!snapshot) return [];
-    return pinned.flatMap((path) => {
-      for (const repo of snapshot.repos) {
-        const worktree = repo.worktrees.find((item) => item.path === path);
-        if (worktree) return [{ repo, worktree }];
-      }
-      return [];
-    });
+    return pinned
+      .flatMap((path) => {
+        for (const repo of snapshot.repos) {
+          const worktree = repo.worktrees.find((item) => item.path === path);
+          if (worktree) return [{ repo, worktree }];
+        }
+        return [];
+      })
+      .sort((a, b) => lastUsedAt(b.worktree) - lastUsedAt(a.worktree));
   }, [snapshot, pinned]);
 
   const attention = snapshot
