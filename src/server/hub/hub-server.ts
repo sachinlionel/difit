@@ -9,12 +9,13 @@ import express, { type Request, type Response } from 'express';
 
 import type {
   HubAutomation,
+  HubChat,
   HubEvent,
   HubGitHubRepo,
   HubNewTaskRequest,
+  HubRepo,
   HubReviewPullRequest,
   HubReviews,
-  HubRepo,
   HubSession,
   HubSnapshot,
 } from '../../types/hub.js';
@@ -47,6 +48,7 @@ import { fetchPrView, mergePr, updatePrBranch } from './pr-view.js';
 import { fetchReviews, pullRequestBranch } from './reviews.js';
 import { applyCleanup, DEFAULT_CLEANUP_AFTER_DAYS, planCleanup } from './cleanup.js';
 import { claudeConfigRepo } from './claude-config.js';
+import { browserBundleId, chatAlert, sendDesktopNotification } from './desktop-notify.js';
 import { checkWorktreeDelete, deleteWorktree } from './delete-worktree.js';
 import {
   fetchAllPullRequests,
@@ -101,9 +103,40 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
     const payload = `data: ${JSON.stringify(event)}\n\n`;
     for (const client of clients) client.write(payload);
   };
+  // Desktop notifications: the hub page reports whether it is in front, and with which browser,
+  // so the chat on screen stays quiet and a click brings that browser forward.
+  const presence: { active: boolean; browser?: string } = { active: false };
+  const lastChats = new Map<string, HubChat>();
+  const clickTargets = new Map<number, string>();
+  let nextClickId = 1;
+  const notifyChat = (chat: HubChat) => {
+    const before = lastChats.get(chat.path);
+    lastChats.set(chat.path, chat);
+    if (store.automation().notifications === false) return;
+    const onScreen = presence.active && servers.focusedPath === chat.path;
+    const alert = chatAlert(before, chat, onScreen);
+    if (!alert) return;
+    const repo = repos.find((candidate) =>
+      candidate.worktrees.some((worktree) => worktree.path === chat.path),
+    );
+    const branch = repo?.worktrees.find((worktree) => worktree.path === chat.path)?.branch;
+    const clickId = nextClickId++;
+    clickTargets.set(clickId, chat.path);
+    if (clickTargets.size > 100) clickTargets.delete(clickId - 100);
+    sendDesktopNotification({
+      title: `${repo?.name ?? basename(chat.path)}: ${(chat.task ?? branch ?? '').slice(0, 80)}`,
+      message: alert === 'waiting' ? 'Waiting for you' : 'Finished',
+      group: chat.path,
+      ...(presence.browser ? { activate: presence.browser } : {}),
+      clickUrl: `http://localhost:${options.port}/api/hub/notification-click/${clickId}`,
+    });
+  };
   const servers = new WorktreeServers(
     store,
-    (chat) => broadcast({ type: 'chat', chat }),
+    (chat) => {
+      broadcast({ type: 'chat', chat });
+      notifyChat(chat);
+    },
     `http://localhost:${options.port}`,
   );
 
@@ -126,6 +159,7 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
       }),
       chats: servers.chats(),
       ...(claudeConfigPath ? { claudeConfigPath } : {}),
+      notifications: store.automation().notifications !== false,
     };
   };
   let pullRequestsLoaded: Promise<void> = Promise.resolve();
@@ -693,6 +727,48 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
       const { path } = requireWorktree(body.path);
       if (!LEAN_LEVELS.includes(body.level as LeanLevel)) throw new Error('Unknown lean level');
       store.update(path, { lean: body.level as LeanLevel });
+      return Promise.resolve({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/api/hub/presence',
+    handle((req) => {
+      const body = req.body as { active?: unknown; userAgent?: unknown };
+      presence.active = body.active === true;
+      if (typeof body.userAgent === 'string') {
+        const browser = browserBundleId(body.userAgent);
+        if (browser) presence.browser = browser;
+      }
+      return Promise.resolve({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/api/hub/notifications',
+    handle(async (req) => {
+      const enabled = (req.body as { enabled?: unknown }).enabled;
+      if (typeof enabled !== 'boolean') throw new Error('enabled must be true or false');
+      store.updateAutomation({ notifications: enabled });
+      broadcast({ type: 'snapshot', snapshot: snapshot() });
+      if (enabled) {
+        sendDesktopNotification({
+          title: 'difit hub',
+          message: 'Notifications are on',
+          group: 'difit-hub',
+          ...(presence.browser ? { activate: presence.browser } : {}),
+        });
+      }
+      return Promise.resolve({ ok: true });
+    }),
+  );
+
+  // terminal-notifier calls this when a notification is clicked; the page opens the worktree.
+  app.post(
+    '/api/hub/notification-click/:id',
+    handle((req) => {
+      const path = clickTargets.get(Number(req.params.id));
+      if (path) broadcast({ type: 'select', path });
       return Promise.resolve({ ok: true });
     }),
   );

@@ -31,6 +31,8 @@ export interface StoredAutomation {
   dockerAuto?: boolean;
   dockerAfterDays?: number;
   lastDockerCleanup?: { at: number; removed: string[]; failed: string[] };
+  // Desktop notifications for chats; absent means on.
+  notifications?: boolean;
 }
 
 // A script the Automation tab can run. Only entries stored here are ever executed.

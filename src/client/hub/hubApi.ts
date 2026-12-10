@@ -74,6 +74,8 @@ export function useHubSnapshot() {
   // Live todo list: chats add todos server-side, so the stream keeps every open page current.
   const [todos, setTodos] = useState<HubTodo[] | null>(null);
   const [connected, setConnected] = useState(false);
+  // A clicked desktop notification: the worktree to open (the object changes on every click).
+  const [selectRequest, setSelectRequest] = useState<{ path: string } | null>(null);
 
   useEffect(() => {
     const source = new EventSource('/api/hub/stream');
@@ -85,6 +87,8 @@ export function useHubSnapshot() {
         setSnapshot(event.snapshot);
       } else if (event.type === 'todos') {
         setTodos(event.todos);
+      } else if (event.type === 'select') {
+        setSelectRequest({ path: event.path });
       } else {
         setSnapshot((current) =>
           current
@@ -96,7 +100,26 @@ export function useHubSnapshot() {
     return () => source.close();
   }, []);
 
-  return { snapshot, connected, todos };
+  // Tells the hub whether this page is in front (that chat then needs no notification) and which
+  // browser it is (a clicked notification brings it forward).
+  useEffect(() => {
+    const report = () =>
+      void hubRequest('POST', 'presence', {
+        active: document.visibilityState === 'visible' && document.hasFocus(),
+        userAgent: navigator.userAgent,
+      }).catch(() => undefined);
+    report();
+    window.addEventListener('focus', report);
+    window.addEventListener('blur', report);
+    document.addEventListener('visibilitychange', report);
+    return () => {
+      window.removeEventListener('focus', report);
+      window.removeEventListener('blur', report);
+      document.removeEventListener('visibilitychange', report);
+    };
+  }, []);
+
+  return { snapshot, connected, todos, selectRequest };
 }
 
 export function chatDot(chat: HubChat | undefined): { className: string; label: string } | null {

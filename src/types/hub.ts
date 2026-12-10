@@ -73,6 +73,8 @@ export interface HubSnapshot {
   chats: Record<string, HubChat>;
   // ~/.claude when it is a git repo; the Claude button opens it.
   claudeConfigPath?: string;
+  // Desktop notifications when a chat waits for you or finishes.
+  notifications: boolean;
 }
 
 export type HubEvent =
@@ -80,7 +82,9 @@ export type HubEvent =
   | { type: 'chat'; chat: HubChat }
   // The whole todo list, sent on connect and after every change (chats add todos server-side,
   // so an open page cannot rely on its initial fetch).
-  | { type: 'todos'; todos: HubTodo[] };
+  | { type: 'todos'; todos: HubTodo[] }
+  // A desktop notification was clicked: open this worktree.
+  | { type: 'select'; path: string };
 
 export interface HubSession {
   sessionId: string;

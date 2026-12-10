@@ -1,4 +1,6 @@
 import {
+  Bell,
+  BellOff,
   Check,
   ChevronDown,
   ChevronRight,
@@ -172,7 +174,7 @@ function findWorktree(snapshot: HubSnapshot | null, path: string | null) {
 }
 
 export function HubApp() {
-  const { snapshot, connected, todos: liveTodos } = useHubSnapshot();
+  const { snapshot, connected, todos: liveTodos, selectRequest } = useHubSnapshot();
   const { colorVision, theme, setColorVision, setTheme } = useHubAppearance();
   const redTint = colorVision === 'redTint';
   const reviewCount = useReviewCount();
@@ -348,6 +350,10 @@ export function HubApp() {
     document.title = attention > 0 ? `(${attention}) difit hub` : 'difit hub';
   }, [attention]);
 
+  useEffect(() => {
+    if (selectRequest) select(selectRequest.path);
+  }, [selectRequest, select]);
+
   return (
     <div className="flex h-screen bg-github-bg-primary text-github-text-primary">
       <aside className="flex w-80 shrink-0 flex-col border-r border-github-border bg-github-bg-secondary">
@@ -384,6 +390,25 @@ export function HubApp() {
           >
             <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
           </button>
+          {snapshot && (
+            <button
+              type="button"
+              onClick={() =>
+                void hubRequest('POST', 'notifications', { enabled: !snapshot.notifications })
+              }
+              className={`rounded p-1 hover:bg-github-bg-tertiary ${
+                snapshot.notifications ? 'text-github-text-secondary' : 'text-github-text-muted'
+              }`}
+              title={
+                snapshot.notifications
+                  ? 'macOS notifications when a chat waits for you or finishes. Click to turn off.'
+                  : 'Turn on macOS notifications when a chat waits for you or finishes'
+              }
+              aria-pressed={snapshot.notifications}
+            >
+              {snapshot.notifications ? <Bell size={14} /> : <BellOff size={14} />}
+            </button>
+          )}
           <RestartHubButton />
         </div>
 

@@ -65,6 +65,10 @@ export class WorktreeServers {
     return chats;
   }
 
+  get focusedPath(): string | undefined {
+    return this.focused;
+  }
+
   focus(path: string | undefined) {
     this.focused = path;
     if (path) this.store.touch(path);
