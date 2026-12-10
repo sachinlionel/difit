@@ -18,6 +18,15 @@ export interface AgentPersona {
   description: string;
 }
 
+// A model the account can use, as Claude Code reports it (see AgentSession's supportedModels call).
+export interface AgentModel {
+  value: string;
+  label: string;
+  // The concrete id an alias row resolves to, e.g. "opus" -> "claude-opus-5-5".
+  resolvedModel?: string;
+  description?: string;
+}
+
 interface AgentQuestionOption {
   label: string;
   description?: string;
@@ -54,6 +63,7 @@ export type AgentEventBody =
       lean: LeanLevel;
       persona: string;
       personas: AgentPersona[];
+      models: AgentModel[];
       model?: string;
       sessionId?: string;
       cwd: string;

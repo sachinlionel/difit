@@ -2,6 +2,7 @@ import type {
   AgentEvent,
   AgentImageAttachment,
   AgentPermissionMode,
+  AgentModel,
   AgentPersona,
   LeanLevel,
   AgentQuestion,
@@ -50,6 +51,7 @@ export interface AgentViewState {
   lean: LeanLevel;
   persona: string;
   personas: AgentPersona[];
+  models: AgentModel[];
   model?: string;
   sessionId?: string;
   cwd?: string;
@@ -69,6 +71,7 @@ export const initialAgentViewState: AgentViewState = {
   lean: 'off',
   persona: 'auto',
   personas: [],
+  models: [],
   turnsCompleted: 0,
 };
 
@@ -90,6 +93,7 @@ export function agentReducer(view: AgentViewState, action: AgentAction): AgentVi
         lean: event.lean,
         persona: event.persona,
         personas: event.personas,
+        models: event.models,
         cwd: event.cwd,
         ...(event.model ? { model: event.model } : {}),
         tokens: event.tokens,

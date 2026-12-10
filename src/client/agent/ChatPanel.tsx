@@ -24,6 +24,7 @@ import {
   AGENT_IMAGE_MEDIA_TYPES,
   NEXT_LEAN,
   type AgentImageAttachment,
+  type AgentModel,
   type AgentPermissionMode,
 } from '../../types/agent';
 import {
@@ -61,11 +62,20 @@ const MODES: { value: AgentPermissionMode; label: string; hint: string }[] = [
   { value: 'bypassPermissions', label: 'Bypass', hint: 'Never asks. Use with care' },
 ];
 
-const MODELS: { value: string; label: string }[] = [
+// Shown until the server reports the account's models (after the first query starts).
+const FALLBACK_MODELS: AgentModel[] = [
   { value: 'opus', label: 'Opus' },
   { value: 'sonnet', label: 'Sonnet' },
   { value: 'haiku', label: 'Haiku' },
 ];
+
+// The picker row for the session's model, which may be an alias ("opus") or a full id.
+function selectedModel(models: AgentModel[], model: string | undefined): string {
+  const match =
+    models.find((row) => row.value === model || row.resolvedModel === model) ??
+    models.find((row) => model?.includes(row.value));
+  return match?.value ?? models[0]?.value ?? '';
+}
 
 // An image pasted, dropped or picked for the next message, with an id for its remove button.
 interface PendingImage extends AgentImageAttachment {
@@ -600,6 +610,7 @@ export function ChatPanel({
   draftRequest,
 }: ChatPanelProps) {
   const { view } = agent;
+  const models = view.models.length > 0 ? view.models : FALLBACK_MODELS;
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<PendingImage[]>([]);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -958,13 +969,13 @@ export function ChatPanel({
             ))}
           </select>
           <select
-            value={MODELS.find((model) => view.model?.includes(model.value))?.value ?? 'opus'}
+            value={selectedModel(models, view.model)}
             onChange={(e) => void agent.setModel(e.target.value)}
             className="min-w-0 rounded border border-github-border bg-github-bg-secondary px-1.5 py-1 text-xs text-github-text-secondary"
             title="Model"
           >
-            {MODELS.map((model) => (
-              <option key={model.value} value={model.value}>
+            {models.map((model) => (
+              <option key={model.value} value={model.value} title={model.description}>
                 {model.label}
               </option>
             ))}

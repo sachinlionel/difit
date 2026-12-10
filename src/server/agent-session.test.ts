@@ -1,4 +1,10 @@
-import type { Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  ModelInfo,
+  Options,
+  Query,
+  SDKMessage,
+  SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentEvent } from '../types/agent.js';
@@ -14,6 +20,8 @@ function createFakeQuery(
     emit: (message: SDKMessage) => void,
     options: Options,
   ) => Promise<void>,
+  // What supportedModels() returns; without it the method is missing, like an SDK that lacks it.
+  models?: ModelInfo[],
 ) {
   const calls: QueryParams[] = [];
   const queryFn = vi.fn((params: QueryParams) => {
@@ -64,6 +72,7 @@ function createFakeQuery(
       setPermissionMode: vi.fn(),
       setModel: vi.fn(),
       close: vi.fn(),
+      ...(models ? { supportedModels: vi.fn(() => Promise.resolve(models)) } : {}),
     }) as unknown as Query;
   });
   return { queryFn, calls };
@@ -104,6 +113,60 @@ const result = {
 } as unknown as SDKMessage;
 
 describe('AgentSession', () => {
+  describe('models', () => {
+    const start = (models?: ModelInfo[]) => {
+      const { queryFn } = createFakeQuery(async (_turn, emit) => {
+        emit(result);
+        await Promise.resolve();
+      }, models);
+      const session = new AgentSession({
+        cwd: '/repo',
+        addComments: () => ({ count: 0, warnings: [] }),
+        queryFn,
+      });
+      const events = collect(session);
+      session.send('hi');
+      return { session, events };
+    };
+
+    it('keeps working without an error when the model list is unavailable', async () => {
+      const { session, events } = start();
+      await waitFor(() => events.some((event) => event.type === 'result'));
+      expect(events.some((event) => event.type === 'error')).toBe(false);
+      session.stop();
+    });
+
+    it("reports the account's models in the status, for this and later chats", async () => {
+      const { session, events } = start([
+        {
+          value: 'fable',
+          resolvedModel: 'claude-fable-5-1',
+          displayName: 'Fable',
+          description: 'Most capable',
+        } as ModelInfo,
+      ]);
+      const expected = [
+        {
+          value: 'fable',
+          label: 'Fable',
+          description: 'Most capable',
+          resolvedModel: 'claude-fable-5-1',
+        },
+      ];
+      await waitFor(() =>
+        events.some((event) => event.type === 'status' && event.models.length > 0),
+      );
+      const status = events.filter((event) => event.type === 'status').at(-1);
+      expect(status?.type === 'status' && status.models).toEqual(expected);
+      session.stop();
+
+      const later = collect(
+        new AgentSession({ cwd: '/repo', addComments: () => ({ count: 0, warnings: [] }) }),
+      );
+      expect(later[0]?.type === 'status' && later[0].models).toEqual(expected);
+    });
+  });
+
   describe('lean mode', () => {
     const appendOf = (call: QueryParams | undefined) =>
       (call?.options?.systemPrompt as { append?: string } | undefined)?.append ?? '';

@@ -24,6 +24,7 @@ import type {
   AgentEvent,
   AgentEventBody,
   AgentImageAttachment,
+  AgentModel,
   AgentPermissionDecision,
   AgentPermissionMode,
   AgentQuestion,
@@ -48,6 +49,10 @@ const AUTO_MODEL = 'auto';
 const ROUTINE_MODEL = 'sonnet';
 const ENGINEERING_MODEL = 'opus';
 const CLASSIFY_TIMEOUT_MS = 20_000;
+
+// The account's models, from the first query that reports them. Shared so a fresh chat's picker
+// lists them before its own first message; until then the panel shows its built-in fallback.
+let knownModels: AgentModel[] = [];
 const CLASSIFY_PROMPT =
   'You route a coding chat to a model. Answer with exactly one word.' +
   ' Answer "routine" when the message asks for a small, well-understood change or a simple' +
@@ -706,6 +711,22 @@ export class AgentSession {
     });
     this.activeQuery = activeQuery;
     void this.consume(activeQuery, queue);
+    void this.loadModels(activeQuery);
+  }
+
+  private async loadModels(activeQuery: Query) {
+    try {
+      const models = await activeQuery.supportedModels();
+      knownModels = models.map(({ value, displayName, description, resolvedModel }) => ({
+        value,
+        label: displayName,
+        description,
+        ...(resolvedModel ? { resolvedModel } : {}),
+      }));
+      this.emitStatus();
+    } catch {
+      // Keep the panel's fallback list.
+    }
   }
 
   private async consume(activeQuery: Query, queue: InputQueue) {
@@ -889,6 +910,7 @@ export class AgentSession {
       lean: this.lean,
       persona: this.persona,
       personas: this.personas.map(({ name, description }) => ({ name, description })),
+      models: knownModels,
       cwd: this.options.cwd,
       ...(this.model ? { model: this.model } : {}),
       ...(this.sessionId ? { sessionId: this.sessionId } : {}),
