@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Database,
   ExternalLink,
   Eye,
   FlaskConical,
@@ -49,11 +50,12 @@ import { NotebooksPanel, notebooksFor, openNotebook, useNotebooks } from './Note
 import { ReviewsPanel, useReviewCount } from './ReviewsPanel';
 import { chatDot, hubRequest, timeAgo, useHubAppearance, useHubSnapshot } from './hubApi';
 import { NewTaskDialog } from './NewTaskDialog';
+import { PostgresPanel } from './PostgresPanel';
 import { PrPanel } from './PrPanel';
 import { TodosButton, TodosPopover, useTodos, useTodosWindow } from './TodosPopover';
 
-type Panel = 'automation' | 'reviews' | 'notebooks' | 'apps';
-const PANELS: Panel[] = ['automation', 'reviews', 'notebooks', 'apps'];
+type Panel = 'automation' | 'reviews' | 'notebooks' | 'apps' | 'postgres';
+const PANELS: Panel[] = ['automation', 'reviews', 'notebooks', 'apps', 'postgres'];
 
 interface NotebookView {
   path: string;
@@ -455,6 +457,13 @@ export function HubApp() {
             <FlaskConical size={13} /> Notebooks
           </PanelButton>
           <PanelButton
+            active={panel === 'postgres'}
+            onClick={() => setPanel('postgres')}
+            title="pgconsole: a Postgres editor, running on localhost"
+          >
+            <Database size={13} /> Postgres
+          </PanelButton>
+          <PanelButton
             active={panel === 'automation'}
             onClick={() => setPanel('automation')}
             title="Clean up worktrees, large files and Docker images"
@@ -694,6 +703,11 @@ export function HubApp() {
           {panel === 'notebooks' && (
             <div className="absolute inset-0 bg-github-bg-primary">
               <NotebooksPanel />
+            </div>
+          )}
+          {panel === 'postgres' && (
+            <div className="absolute inset-0 bg-github-bg-primary">
+              <PostgresPanel />
             </div>
           )}
           {panel === 'reviews' && (

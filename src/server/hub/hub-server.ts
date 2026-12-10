@@ -41,6 +41,7 @@ import {
 } from './disk-cleanup.js';
 import { CommandAutomations } from './command-automations.js';
 import { HubStore } from './hub-store.js';
+import { EmbeddedPgconsole } from './pgconsole.js';
 import { EmbeddedJupyter, jupyterUrl, listNotebooks, notebooksRoot } from './notebooks.js';
 import { fetchPrView, mergePr, updatePrBranch } from './pr-view.js';
 import { fetchReviews, pullRequestBranch } from './reviews.js';
@@ -642,6 +643,13 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
     `http://localhost:${options.port}`,
     `http://127.0.0.1:${options.port}`,
   ]);
+  // pgconsole, the Postgres editor in the Postgres panel; started on first open.
+  const pgconsole = new EmbeddedPgconsole();
+  app.post(
+    '/api/hub/pgconsole',
+    handle(async () => pgconsole.open()),
+  );
+
   // A notebook shown in place of the diff.
   app.post(
     '/api/hub/notebooks/embed',
@@ -1094,6 +1102,7 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
     clearInterval(commandTimer);
     servers.stopAll();
     embeddedJupyter.stop();
+    pgconsole.stop();
     server.close();
   };
   return { url: `http://${options.host}:${port}`, close };
