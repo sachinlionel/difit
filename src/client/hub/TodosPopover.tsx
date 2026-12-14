@@ -202,101 +202,7 @@ const ANIMATION_CSS = `
 .todos-item-in { animation: todos-item-in 180ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .todos-pop, .todos-item-in { animation: none; } }
 `;
-
-// Rendered by the button itself: the popover's own <style> is only mounted while it is open.
-const BADGE_CSS = `
-@keyframes todos-badge-pop { 0% { transform: scale(0.3); } 55% { transform: scale(1.25); } 100% { transform: scale(1); } }
-/* A hard bounce every few seconds: motion is what the corner of the eye actually notices. */
-@keyframes todos-badge-nudge {
-  0%, 16%, 100% { transform: none; }
-  4% { transform: translateY(-4px) scale(1.25); }
-  8% { transform: translateY(1px) scale(0.9); }
-  12% { transform: translateY(-2px) scale(1.1); }
-}
-@keyframes todos-badge-ping { 0% { transform: scale(1); opacity: 0.75; } 70%, 100% { transform: scale(2.4); opacity: 0; } }
-@keyframes todos-btn-glow {
-  0%, 100% {
-    border-color: color-mix(in srgb, var(--color-github-warning) 45%, var(--color-github-border));
-    box-shadow: 0 0 0 0 transparent;
-  }
-  50% {
-    border-color: var(--color-github-warning);
-    box-shadow: 0 0 12px 1px color-mix(in srgb, var(--color-github-warning) 50%, transparent);
-  }
-}
-.todos-badge {
-  animation:
-    todos-badge-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    todos-badge-nudge 3.2s ease-in-out 1.4s infinite;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--color-github-warning) 60%, #ffe08a),
-    color-mix(in srgb, var(--color-github-warning) 88%, #5c3d00)
-  );
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 0.35),
-    0 0 12px color-mix(in srgb, var(--color-github-warning) 65%, transparent);
-}
-.todos-badge-ping {
-  animation: todos-badge-ping 3.2s cubic-bezier(0, 0, 0.2, 1) 1.4s infinite;
-  background: var(--color-github-warning);
-}
-.todos-btn-alert { animation: todos-btn-glow 3.2s ease-in-out 1.4s infinite; }
-@media (prefers-reduced-motion: reduce) {
-  .todos-badge, .todos-btn-alert { animation: none; }
-  .todos-btn-alert { border-color: var(--color-github-warning); }
-  .todos-badge-ping { display: none; }
-}
-`;
-
 // Several instances can share one popover: the clicked button becomes its anchor.
-export function TodosButton({
-  anchorRef,
-  open,
-  openCount,
-  onToggle,
-}: {
-  anchorRef: RefObject<HTMLButtonElement | null>;
-  open: boolean;
-  openCount: number;
-  onToggle: () => void;
-}) {
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  return (
-    <button
-      ref={buttonRef}
-      type="button"
-      onClick={() => {
-        anchorRef.current = buttonRef.current;
-        onToggle();
-      }}
-      className={`relative flex shrink-0 items-center justify-center rounded border border-github-border px-2.5 transition-colors ${
-        open
-          ? 'bg-github-bg-tertiary text-github-text-primary'
-          : 'text-github-text-secondary hover:bg-github-bg-tertiary'
-      } ${openCount > 0 ? 'todos-btn-alert' : ''}`}
-      title={`Todos (${TODOS_SHORTCUT})`}
-      aria-label={`Todos (${TODOS_SHORTCUT})`}
-      aria-pressed={open}
-    >
-      <ListTodo size={16} />
-      {openCount > 0 && (
-        <>
-          <style>{BADGE_CSS}</style>
-          {/* key replays the pop whenever the count changes. */}
-          <span
-            key={openCount}
-            className="todos-badge absolute -top-2 -right-2 min-w-[18px] rounded-full px-1 text-center text-[11px] leading-[18px] font-bold text-black ring-2 ring-github-bg-secondary"
-          >
-            <span aria-hidden className="todos-badge-ping absolute inset-0 rounded-full" />
-            <span className="relative">{openCount}</span>
-          </span>
-        </>
-      )}
-    </button>
-  );
-}
-
 export function TodosPopover({
   api,
   anchorRef,
@@ -831,5 +737,52 @@ function TodoRow({
         </span>
       )}
     </li>
+  );
+}
+
+// Open todos as a readable strip over the main area: tick one off in place, or click the strip to
+// open the full list (also on ${TODOS_SHORTCUT}).
+export function TodosBanner({
+  api,
+  anchorRef,
+  onOpen,
+}: {
+  api: TodosApi;
+  anchorRef: RefObject<HTMLButtonElement | null>;
+  onOpen: () => void;
+}) {
+  const openRef = useRef<HTMLButtonElement>(null);
+  const open = (api.todos ?? []).filter((todo) => !todo.done);
+  if (open.length === 0) return null;
+  const shown = open.slice(0, 4);
+  return (
+    <div className="flex min-w-0 items-center gap-3 border-b border-github-warning/40 bg-github-warning/10 px-3 py-1 text-xs">
+      <ListTodo size={13} className="shrink-0 text-github-warning" />
+      {shown.map((todo) => (
+        <span key={todo.id} className="flex min-w-0 max-w-[22rem] items-center gap-1.5">
+          <input
+            type="checkbox"
+            className="shrink-0"
+            onChange={() => void api.update(todo.id, { done: true })}
+            aria-label={`Done: ${todo.text}`}
+          />
+          <span className="truncate text-github-text-primary" title={todo.text}>
+            {todo.text}
+          </span>
+        </span>
+      ))}
+      <button
+        ref={openRef}
+        type="button"
+        onClick={() => {
+          anchorRef.current = openRef.current;
+          onOpen();
+        }}
+        className="ml-auto shrink-0 rounded px-1.5 text-github-text-secondary hover:bg-github-bg-tertiary"
+        title={`All todos (${TODOS_SHORTCUT})`}
+      >
+        {open.length > shown.length ? `+${open.length - shown.length} more` : 'All todos'}
+      </button>
+    </div>
   );
 }

@@ -32,6 +32,7 @@ import {
 
 import { AgentContext } from './agent/AgentContext';
 import { ChatPanel } from './agent/ChatPanel';
+import { useHubChatOnly } from './agent/useHubChatOnly';
 import { useAgentSession } from './agent/useAgentSession';
 import { useChatPanelLayout } from './agent/useChatPanelLayout';
 import { Checkbox } from './components/Checkbox';
@@ -622,6 +623,8 @@ function App() {
     nonce: number;
   } | null>(null);
   const showChat = agent.enabled && chatLayout.isOpen && !isMobile;
+  // The hub shows a notebook in place of this page's diff and asks for just the chat beside it.
+  const chatOnly = useHubChatOnly();
   const { setIsOpen: setIsChatOpen } = chatLayout;
   const askClaude = useCallback(
     (text: string) => {
@@ -1278,6 +1281,21 @@ function App() {
           diffData.requestedBaseCommitish ?? diffData.baseCommitish
         }`
       : diffData.commit;
+
+  if (chatOnly && agent.enabled) {
+    return (
+      <div className="flex h-screen bg-github-bg-primary">
+        <ChatPanel
+          agent={agent}
+          diffContext={diffContext}
+          diffFiles={diffFilePaths}
+          onOpenFile={scrollFileIntoDiffContainer}
+          syntaxTheme={settings.syntaxTheme}
+          draftRequest={chatDraftRequest}
+        />
+      </div>
+    );
+  }
 
   return (
     <AgentContext.Provider value={agentContextValue}>

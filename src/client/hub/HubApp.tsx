@@ -29,7 +29,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   HubBranchPullRequest,
@@ -54,7 +54,7 @@ import { chatDot, hubRequest, timeAgo, useHubAppearance, useHubSnapshot } from '
 import { NewTaskDialog } from './NewTaskDialog';
 import { PostgresPanel } from './PostgresPanel';
 import { PrPanel } from './PrPanel';
-import { TodosButton, TodosPopover, useTodos, useTodosWindow } from './TodosPopover';
+import { TodosBanner, TodosPopover, useTodos, useTodosWindow } from './TodosPopover';
 
 type Panel = 'automation' | 'reviews' | 'notebooks' | 'apps' | 'postgres';
 const PANELS: Panel[] = ['automation', 'reviews', 'notebooks', 'apps', 'postgres'];
@@ -180,7 +180,6 @@ export function HubApp() {
   const reviewCount = useReviewCount();
   const todos = useTodos(liveTodos);
   const todosWindow = useTodosWindow();
-  const openTodoCount = (todos.todos ?? []).filter((todo) => !todo.done).length;
   const [selected, setSelected] = useState<string | null>(() =>
     readStorage<string | null>('difit.hub.selected', null),
   );
@@ -421,12 +420,6 @@ export function HubApp() {
             >
               <Plus size={14} /> New task
             </button>
-            <TodosButton
-              anchorRef={todosWindow.anchorRef}
-              open={todosWindow.open}
-              openCount={openTodoCount}
-              onToggle={todosWindow.toggle}
-            />
             {snapshot?.claudeConfigPath && (
               <button
                 type="button"
@@ -652,6 +645,7 @@ export function HubApp() {
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col">
+        <TodosBanner api={todos} anchorRef={todosWindow.anchorRef} onOpen={todosWindow.toggle} />
         {!showPanel && selected && selectedFound ? (
           <WorktreeHeader
             key={selectedFound.worktree.path}
@@ -666,14 +660,6 @@ export function HubApp() {
             onShowDiff={() => showDiff(selectedFound.worktree.path)}
             prShowing={prShowing[selectedFound.worktree.path] === true}
             onShowPr={() => showPr(selectedFound.worktree.path)}
-            todosButton={
-              <TodosButton
-                anchorRef={todosWindow.anchorRef}
-                open={todosWindow.open}
-                openCount={openTodoCount}
-                onToggle={todosWindow.toggle}
-              />
-            }
           />
         ) : null}
         <div className="relative flex-1">
@@ -682,11 +668,12 @@ export function HubApp() {
             const visible = !showPanel && path === selected;
             if (!chat?.url) return null;
             return (
-              <iframe
+              <WorktreeFrame
                 key={`${path}:${chat.url}:${colorVision}:${theme}`}
-                src={chat.url}
+                url={chat.url}
                 title={`difit ${path}`}
-                className={`absolute inset-0 h-full w-full border-0 ${visible ? '' : 'invisible'}`}
+                visible={visible}
+                chatOnly={!!notebookViews[path]?.showing}
               />
             );
           })}
@@ -699,7 +686,9 @@ export function HubApp() {
                 key={`notebook:${path}:${view.url}`}
                 src={view.url}
                 title={`notebook ${view.path}`}
-                className={`absolute inset-0 h-full w-full border-0 bg-github-bg-primary ${visible ? '' : 'invisible'}`}
+                className={`absolute inset-y-0 left-0 h-full border-0 bg-github-bg-primary ${visible ? '' : 'invisible'}`}
+                // An iframe does not stretch between left and right like a div; it needs a width.
+                style={{ width: `calc(100% - ${NOTEBOOK_CHAT_WIDTH}px)` }}
               />
             );
           })}
@@ -856,6 +845,44 @@ function ThemeSwitch({
         }`}
       />
     </button>
+  );
+}
+
+// Width of the chat column kept beside a notebook.
+const NOTEBOOK_CHAT_WIDTH = 440;
+
+// A worktree's difit page. With a notebook showing it shrinks to a column on the right and is told
+// to show just its chat (same page and session, so the conversation carries on).
+function WorktreeFrame({
+  url,
+  title,
+  visible,
+  chatOnly,
+}: {
+  url: string;
+  title: string;
+  visible: boolean;
+  chatOnly: boolean;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const tell = useCallback(() => {
+    frame.current?.contentWindow?.postMessage(
+      { type: 'difit-hub:chat-only', chatOnly },
+      new URL(url).origin,
+    );
+  }, [chatOnly, url]);
+  useEffect(tell, [tell]);
+  return (
+    <iframe
+      ref={frame}
+      src={url}
+      title={title}
+      onLoad={tell}
+      className={`absolute inset-y-0 right-0 h-full border-0 ${visible ? '' : 'invisible'} ${
+        chatOnly ? 'border-l border-github-border' : 'left-0 w-full'
+      }`}
+      style={chatOnly ? { width: NOTEBOOK_CHAT_WIDTH } : undefined}
+    />
   );
 }
 
@@ -1368,7 +1395,6 @@ function WorktreeHeader({
   onShowDiff,
   prShowing,
   onShowPr,
-  todosButton,
 }: {
   repo: HubRepo;
   worktree: HubWorktree;
@@ -1379,8 +1405,6 @@ function WorktreeHeader({
   onShowDiff: () => void;
   prShowing: boolean;
   onShowPr: () => void;
-  // The shared todos toggle, so the list is at hand where the work happens.
-  todosButton?: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
   const [showSessions, setShowSessions] = useState(false);
@@ -1434,7 +1458,6 @@ function WorktreeHeader({
         <SquarePen size={11} />
       </button>
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        {todosButton}
         {worktree.pr && (
           <button
             type="button"

@@ -128,9 +128,11 @@ interface ChatPanelProps {
   diffContext: string;
   diffFiles: ReadonlySet<string>;
   onOpenFile: (path: string) => void;
-  onClose: () => void;
+  // Absent when the chat is all there is (the hub's chat-only view): no close button.
+  onClose?: () => void;
   syntaxTheme?: AppearanceSettings['syntaxTheme'];
-  width: number;
+  // Absent: fill the available width.
+  width?: number;
   // Text pushed in from elsewhere (e.g. "Ask Claude" on a comment thread).
   draftRequest?: { text: string; nonce: number } | null;
 }
@@ -681,11 +683,13 @@ export function ChatPanel({
 
   return (
     <section
-      className="flex h-full flex-col bg-github-bg-primary border-l border-github-border"
-      style={{ width: `${width}px` }}
+      className={`flex h-full flex-col bg-github-bg-primary border-l border-github-border ${
+        width === undefined ? 'w-full min-w-0' : ''
+      }`}
+      style={width === undefined ? undefined : { width: `${width}px` }}
       aria-label="Claude chat"
     >
-      <div className="flex items-center gap-2 border-b border-github-border bg-github-bg-secondary px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-github-border bg-github-bg-secondary px-3 py-2">
         <Bot size={16} className="text-github-text-secondary" />
         <span className="text-sm font-semibold text-github-text-primary">Claude</span>
         <span
@@ -804,14 +808,16 @@ export function ChatPanel({
           >
             <MessageSquarePlus size={14} />
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded p-1.5 text-github-text-secondary hover:bg-github-bg-tertiary hover:text-github-text-primary"
-            title="Hide chat"
-          >
-            <X size={14} />
-          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded p-1.5 text-github-text-secondary hover:bg-github-bg-tertiary hover:text-github-text-primary"
+              title="Hide chat"
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
       </div>
 
