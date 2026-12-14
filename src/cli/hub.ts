@@ -48,7 +48,8 @@ function defaultRoots(): string[] {
   return found.length > 0 ? found : [process.cwd()];
 }
 
-// You and your GitHub organizations, via the gh CLI.
+// Every local repo ("*"), plus you and your GitHub organizations via the gh CLI, whose repos the
+// hub offers to clone.
 async function defaultOwners(): Promise<string[]> {
   const fromEnv = splitList(process.env.DIFIT_HUB_OWNERS);
   if (fromEnv.length > 0) return fromEnv;
@@ -57,9 +58,9 @@ async function defaultOwners(): Promise<string[]> {
       run('gh', ['api', 'user', '-q', '.login']),
       run('gh', ['api', 'user/orgs', '-q', '.[].login']),
     ]);
-    return splitList(`${user.stdout}\n${orgs.stdout}`.replace(/\n/g, ','));
+    return ['*', ...splitList(`${user.stdout}\n${orgs.stdout}`.replace(/\n/g, ','))];
   } catch {
-    return [];
+    return ['*'];
   }
 }
 
@@ -110,7 +111,7 @@ export function createHubCommand(): Command {
     )
     .option(
       '--owner <name>',
-      'GitHub user or org whose repos to list, or "*" for all (repeatable; default: DIFIT_HUB_OWNERS or you and your orgs)',
+      'GitHub user or org whose repos to list, or "*" for all (repeatable; default: DIFIT_HUB_OWNERS, else "*" plus you and your orgs)',
       (value: string, previous: string[]) => [...previous, value],
       [],
     )
@@ -138,10 +139,6 @@ export function createHubCommand(): Command {
         const baseRoots = options.root.length > 0 ? options.root : defaultRoots();
         const roots = baseRoots.includes(scratch) ? baseRoots : [...baseRoots, scratch];
         const owners = options.owner.length > 0 ? options.owner : await defaultOwners();
-        if (owners.length === 0) {
-          console.error('Error: no GitHub owners. Pass --owner or set DIFIT_HUB_OWNERS.');
-          process.exit(1);
-        }
 
         if (options.cleanup) {
           await cleanupOnce(roots, owners, options.cleanupAfterDays, options.dryRun === true);
