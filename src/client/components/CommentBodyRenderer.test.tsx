@@ -1,9 +1,19 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { WordHighlightProvider } from '../contexts/WordHighlightContext';
 
 import { CommentBodyRenderer } from './CommentBodyRenderer';
+
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: vi.fn(),
+    render: vi.fn().mockResolvedValue({
+      svg: '<svg><title>Mermaid</title></svg>',
+      bindFunctions: undefined,
+    }),
+  },
+}));
 
 describe('CommentBodyRenderer', () => {
   it('renders plain text', () => {
@@ -69,6 +79,15 @@ describe('CommentBodyRenderer', () => {
     const pre = container.querySelector('pre');
     expect(pre).not.toBeNull();
     expect(pre).toHaveTextContent('const x = 1;');
+  });
+
+  it('draws fenced mermaid blocks as diagrams instead of code', async () => {
+    const { container } = render(
+      <CommentBodyRenderer body={'Flow:\n\n```mermaid\ngraph TD\n  A --> B\n```'} />,
+    );
+
+    await waitFor(() => expect(container.querySelector('svg')).not.toBeNull());
+    expect(container.querySelector('pre')).toBeNull();
   });
 
   it('keeps each line of a multi-line fenced code block on its own line', () => {

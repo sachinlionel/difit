@@ -8,6 +8,7 @@ import { hasSuggestionBlock, parseSuggestionBlocks } from '../../utils/suggestio
 import { extractMarkdownText, isElementWithCodeProps, isSafeUrl } from '../utils/markdownUtils';
 
 import { DiffCodeLine } from './DiffCodeLine';
+import { MermaidDiagram } from './MermaidDiagram';
 import { PrismSyntaxHighlighter } from './PrismSyntaxHighlighter';
 import type { AppearanceSettings } from './SettingsModal';
 import { handlePopupLinkClick } from '../utils/openPopup';
@@ -168,6 +169,10 @@ export const getCommentMarkdownComponents = (syntaxTheme?: AppearanceSettings['s
 
     if (language === 'diff' && normalizedCodeText) {
       return <CommentDiffCodeBlock code={normalizedCodeText} />;
+    }
+
+    if (language === 'mermaid' && normalizedCodeText.trim()) {
+      return <MermaidDiagram chart={normalizedCodeText} />;
     }
 
     if (!codeText.trim()) {
