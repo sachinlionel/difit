@@ -13,6 +13,8 @@
 
 ![difit screenshot](docs/images/screenshot.png)
 
+> **This fork** adds `difit hub`: every worktree's diff with a chat beside it. Install and use: [docs/HUB.md](docs/HUB.md).
+
 **difit** is a CLI tool that lets you view and review local git diffs with a GitHub-style viewer. In addition to clean visuals, comments can be copied as prompts for AI. The local code review tool for the AI era!
 
 ## ⚡ Quick Start
