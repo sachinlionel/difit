@@ -28,7 +28,6 @@ import {
   updateUserClientSettings,
 } from '../user-config.js';
 import { localOnlyGuard } from '../local-guard.js';
-import { LEAN_REVIEW_PROMPT } from '../lean.js';
 import { listPersonas } from '../personas.js';
 
 import {
@@ -42,6 +41,7 @@ import {
 } from './disk-cleanup.js';
 import { CommandAutomations } from './command-automations.js';
 import { HubStore } from './hub-store.js';
+import { findingsToComments, parseReviewFindings, runGrokReview } from './grok-review.js';
 import { EmbeddedPgconsole } from './pgconsole.js';
 import { EmbeddedJupyter, jupyterUrl, listNotebooks, notebooksRoot } from './notebooks.js';
 import { fetchPrView, mergePr, updatePrBranch } from './pr-view.js';
@@ -87,6 +87,8 @@ export interface HubOptions {
   scratchRoot?: string;
   // Default for "idle this many days"; the Automation tab can change it and turn daily cleanup on.
   cleanupAfterDays?: number;
+  // "cursor": worktree chats run on Grok through cursor-agent (difit hub --grok).
+  engine?: 'claude' | 'cursor';
   // Replaces the running hub with a fresh process; set by the CLI.
   onRestart?: () => void;
 }
@@ -138,6 +140,7 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
       notifyChat(chat);
     },
     `http://localhost:${options.port}`,
+    options.engine,
   );
 
   let repos: HubRepo[] = [];
@@ -795,19 +798,35 @@ export async function startHub(options: HubOptions): Promise<StartedHub> {
     ),
   );
 
-  // Asks the worktree's chat to review its diff against the lean ladder.
+  // Lean review with Grok (via Cursor's CLI) in a throwaway copy of the worktree; its findings
+  // become comments on the worktree's diff.
+  const reviewing = new Set<string>();
   app.post(
     '/api/hub/lean/review',
     handle(async (req) => {
-      const { path } = requireWorktree((req.body as { path?: unknown }).path);
-      const chat = idleChat(path);
-      const response = await fetch(`${chat.url}/api/agent/message`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: LEAN_REVIEW_PROMPT }),
-      });
-      if (!response.ok) throw new Error(`The chat did not accept the request (${response.status})`);
-      return { ok: true };
+      const { path, repo } = requireWorktree((req.body as { path?: unknown }).path);
+      const chat = servers.chat(path);
+      if (!chat.url) throw new Error('Open this worktree first, so its diff is running');
+      if (reviewing.has(path)) throw new Error('A review of this worktree is already running');
+      reviewing.add(path);
+      try {
+        const baseBranch = baseBranchFor(repo, path).baseBranch ?? repo.defaultBranch;
+        const text = await runGrokReview(path, `origin/${baseBranch}`);
+        const findings = parseReviewFindings(text);
+        let added = 0;
+        if (findings.length > 0) {
+          const response = await fetch(`${chat.url}/api/comment-imports`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(findingsToComments(findings)),
+          });
+          if (!response.ok) throw new Error(`difit did not take the comments (${response.status})`);
+          added = findings.length;
+        }
+        return { added, text };
+      } finally {
+        reviewing.delete(path);
+      }
     }),
   );
 

@@ -43,6 +43,8 @@ export class WorktreeServers {
     private readonly onChange: (chat: HubChat) => void,
     // Passed to children as DIFIT_HUB_URL, so chats (the hub-todo skill) can call the hub API.
     private readonly hubUrl?: string,
+    // "cursor" (difit hub --grok): chats run on Grok through cursor-agent.
+    private readonly engine: 'claude' | 'cursor' = 'claude',
   ) {}
 
   chat(path: string): HubChat {
@@ -126,6 +128,7 @@ export class WorktreeServers {
     if (this.hubUrl) env.DIFIT_HUB_URL = this.hubUrl;
     if (stored.lean) env.DIFIT_LEAN = stored.lean;
     if (stored.persona) env.DIFIT_PERSONA = stored.persona;
+    if (this.engine === 'cursor') env.DIFIT_ENGINE = 'cursor';
     delete env.NODE_ENV;
     const child = spawn(process.execPath, args, {
       cwd: path,

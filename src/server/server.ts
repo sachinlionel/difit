@@ -38,6 +38,7 @@ import {
 import { getFileExtension } from '../utils/fileUtils.js';
 
 import { AgentSession } from './agent-session.js';
+import { CursorAgentSession } from './cursor-session.js';
 import { FileWatcherService } from './file-watcher.js';
 import { GitDiffParser } from './git-diff.js';
 import { localOnlyGuard } from './local-guard.js';
@@ -83,6 +84,8 @@ export interface AgentServerOptions {
   permissionMode?: AgentPermissionMode;
   lean?: LeanLevel;
   persona?: string;
+  // "cursor": the chat runs on Grok through cursor-agent (difit hub --grok).
+  engine?: 'claude' | 'cursor';
 }
 
 // Tells the hub (when this chat runs under it) to remember a chat setting for the worktree.
@@ -1096,20 +1099,22 @@ export async function startServer(
     }
   });
 
-  const agentSession = options.agent
-    ? new AgentSession({
-        cwd: repositoryPath,
-        ...options.agent,
-        onPersonaPicked: (persona) =>
-          void rememberInHub('persona', { path: repositoryPath, persona }),
-        addComments: (imports) => {
-          const session = getOrCreateCommentSession(currentCommentSelection);
-          const merged = mergeCommentImports(session.threads, normalizeCommentImports(imports));
-          updateCommentSession(currentCommentSelection, merged.threads);
-          return { count: imports.length, warnings: merged.warnings };
-        },
-      })
-    : null;
+  const agentSession = !options.agent
+    ? null
+    : options.agent.engine === 'cursor'
+      ? new CursorAgentSession({ cwd: repositoryPath, ...options.agent })
+      : new AgentSession({
+          cwd: repositoryPath,
+          ...options.agent,
+          onPersonaPicked: (persona) =>
+            void rememberInHub('persona', { path: repositoryPath, persona }),
+          addComments: (imports) => {
+            const session = getOrCreateCommentSession(currentCommentSelection);
+            const merged = mergeCommentImports(session.threads, normalizeCommentImports(imports));
+            updateCommentSession(currentCommentSelection, merged.threads);
+            return { count: imports.length, warnings: merged.warnings };
+          },
+        });
   await agentSession?.loadHistory();
 
   let heartbeatClients = 0;
@@ -1160,7 +1165,12 @@ export async function startServer(
   };
 
   const withAgent =
-    (handler: (session: AgentSession, body: Record<string, unknown>) => Promise<void> | void) =>
+    (
+      handler: (
+        session: AgentSession | CursorAgentSession,
+        body: Record<string, unknown>,
+      ) => Promise<void> | void,
+    ) =>
     async (req: express.Request, res: express.Response) => {
       if (!agentSession) {
         res.status(404).json({ error: 'Claude chat is not enabled (start difit with --claude)' });

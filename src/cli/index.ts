@@ -137,6 +137,7 @@ function resolveAgentOptions(options: CliOptions): AgentServerOptions | undefine
       : {}),
     // The hub passes the worktree's remembered persona; a fresh chat picks one itself.
     persona: process.env.DIFIT_PERSONA || AUTO_PERSONA,
+    ...(process.env.DIFIT_ENGINE === 'cursor' ? { engine: 'cursor' as const } : {}),
   };
 }
 

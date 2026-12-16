@@ -1351,35 +1351,50 @@ function RestartHubButton() {
   );
 }
 
-// Asks the chat for a delete-list of the diff, judged against the lean ladder, plus security issues.
-function LeanReviewButton({
-  worktree,
-  chat,
-}: {
-  worktree: HubWorktree;
-  chat: HubChat | undefined;
-}) {
-  const [note, setNote] = useState<string | null>(null);
+// Grok (through Cursor) reviews the diff against the lean ladder plus security; findings land as diff comments.
+function LeanReviewButton({ worktree }: { worktree: HubWorktree }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ text: string; error: boolean; detail?: string } | null>(null);
+  const review = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const result = await hubRequest<{ added: number; text: string }>('POST', 'lean/review', {
+        path: worktree.path,
+      });
+      setNote({
+        text:
+          result.added > 0
+            ? `Grok: ${result.added} comment(s) on the diff`
+            : 'Grok: nothing to delete, no security issues',
+        error: false,
+        detail: result.text,
+      });
+    } catch (cause) {
+      setNote({ text: cause instanceof Error ? cause.message : String(cause), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <>
       {note && (
-        <span className="max-w-64 truncate text-github-danger" title={note}>
-          {note}
+        <span
+          className={`max-w-64 truncate ${note.error ? 'text-github-danger' : 'text-github-text-secondary'}`}
+          title={note.detail ?? note.text}
+        >
+          {note.text}
         </span>
       )}
       <button
         type="button"
-        disabled={chat?.state === 'running' || chat?.state === 'waiting'}
-        onClick={() => {
-          setNote(null);
-          hubRequest('POST', 'lean/review', { path: worktree.path }).catch((cause: unknown) =>
-            setNote(cause instanceof Error ? cause.message : String(cause)),
-          );
-        }}
+        disabled={busy}
+        onClick={() => void review()}
         className="flex items-center gap-1 rounded border border-github-border px-2 py-0.5 text-github-text-secondary hover:bg-github-bg-tertiary disabled:opacity-50"
-        title="Ask this worktree's Claude chat to review the diff: what can be deleted or replaced, and any security issues"
+        title="Grok (through Cursor) reviews the diff in a throwaway copy: what can be deleted or replaced, and security issues, as comments on the diff"
       >
-        <Leaf size={12} /> Lean review
+        {busy ? <Loader2 size={12} className="animate-spin" /> : <Leaf size={12} />}
+        {busy ? 'Grok reviewing…' : 'Lean review'}
       </button>
     </>
   );
@@ -1488,7 +1503,7 @@ function WorktreeHeader({
             onShowDiff={onShowDiff}
           />
         )}
-        {!worktree.isMain && <LeanReviewButton worktree={worktree} chat={chat} />}
+        {!worktree.isMain && <LeanReviewButton worktree={worktree} />}
         <button
           type="button"
           onClick={() => {

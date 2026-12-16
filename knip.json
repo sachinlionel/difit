@@ -1,5 +1,5 @@
 {
-  "ignoreBinaries": ["gh", "uv", "osascript"],
+  "ignoreBinaries": ["gh", "uv", "osascript", "cursor-agent"],
   "workspaces": {
     ".": {},
     "packages/vscode": {

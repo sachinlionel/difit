@@ -122,6 +122,7 @@ export function createHubCommand(): Command {
       (value) => parseInt(value, 10),
       DEFAULT_CLEANUP_AFTER_DAYS,
     )
+    .option('--grok', 'run worktree chats on Grok through Cursor (cursor-agent) instead of Claude')
     .option('--cleanup', 'remove merged or idle worktrees once and exit (no hub)')
     .option('--dry-run', 'with --cleanup: only list what would be removed')
     .action(
@@ -134,6 +135,7 @@ export function createHubCommand(): Command {
         cleanupAfterDays: number;
         cleanup?: boolean;
         dryRun?: boolean;
+        grok?: boolean;
       }) => {
         const scratch = scratchRoot();
         const baseRoots = options.root.length > 0 ? options.root : defaultRoots();
@@ -152,6 +154,7 @@ export function createHubCommand(): Command {
           owners,
           scratchRoot: scratch,
           cleanupAfterDays: options.cleanupAfterDays,
+          ...(options.grok ? { engine: 'cursor' as const } : {}),
           // The hub's restart button: the same command again, detached, writing where this one
           // writes, started once this one has let go of its port.
           onRestart: () => {
